@@ -1,0 +1,68 @@
+# Python 
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Виртуальные окружения
+.venv/
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# Тестирование 
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+coverage.xml
+*.cover
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Результаты экспериментов
+# Сырые логи и промежуточные файлы не коммитим,
+# но итоговые CSV в results/ должны попадать в репозиторий
+results/logs/
+results/tmp/
+results/*.log
+experiments/__pycache__/
+
+# ===== Локальные конфиги =====
+*.local
+.env
+config_local.py
+
+# ===== Прочее =====
+*.bak
+*.tmp
+*.orig

@@ -50,19 +50,17 @@ coverage.xml
 Thumbs.db
 
 # Результаты экспериментов
-# Сырые логи и промежуточные файлы не коммитим,
-# но итоговые CSV в results/ должны попадать в репозиторий
 results/logs/
 results/tmp/
 results/*.log
 experiments/__pycache__/
 
-# ===== Локальные конфиги =====
+# Локальные конфиги
 *.local
 .env
 config_local.py
 
-# ===== Прочее =====
+# Прочее
 *.bak
 *.tmp
 *.orig

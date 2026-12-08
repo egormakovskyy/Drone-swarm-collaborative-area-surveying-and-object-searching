@@ -125,11 +125,11 @@ pytest tests/
 
 | Участник | Роль | Зона ответственности |
 | --- | --- | --- |
-| Лавшук | Роль X     |  |
-| Маковский | Роль X   |  |
-| Романчик | Роль X  |  |
-| Смолич | Роль X   |  |
-| Цуканов | Роль X |  |
+| Лавшук И. С.  | Роль X     |  |
+| Маковский Е. В. | Роль X   |  |
+| Романчик Е. С. | Роль X  |  |
+| Смолич Ф. А. | Роль X   |  |
+| Цуканов А. С. | Роль X |  |
 
 ## Лицензия
 
@@ -138,7 +138,7 @@ pytest tests/
 ```text
 MIT License
 
-Copyright (c) 2026 Лавшук, Маковский, Романчик, Смолич, Цуканов
+Copyright (c) 2026 Lavshuk I.S., Makovski E.V., Romanchik E.S., Smolich F.A., Tsukanov A.S.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

@@ -10,16 +10,14 @@ ACCENT = (120, 200, 120)
 DISABLED_BTN = (170, 170, 170)
 FOCUS_BG = (200, 220, 255)
 
-STRATEGY_ORDER = ["random", "stigmergy", "zones", "boids"]
-
 
 class LeftPanel:
     def __init__(self, screen, font, font_small, applied_params):
         self.screen = screen
         self.font = font
         self.font_small = font_small
-        self.params = dict(applied_params)      # значения в полях
-        self.applied = dict(applied_params)     # то, с чем запущен текущий прогон
+        self.params = dict(applied_params)
+        self.applied = dict(applied_params)
         self.rect = pygame.Rect(0, 0, C.LEFT_W, screen.get_height())
         self.focus_seed = False
         self.buttons = {}
@@ -29,12 +27,10 @@ class LeftPanel:
         return self.params != self.applied
 
     def apply(self):
-        """Копирует поля в applied. Возвращает новый applied."""
         self.applied = dict(self.params)
         return dict(self.applied)
 
     def restore_applied(self):
-        """Вернуть поля к applied (для Перезапуска)."""
         self.params = dict(self.applied)
 
     def _layout(self):
@@ -43,11 +39,14 @@ class LeftPanel:
         y = 12
 
         self.buttons["strategy"] = []
-        for s in STRATEGY_ORDER:
+        for s in C.STRATEGY_ORDER:
             r = pygame.Rect(pad, y, W - 2 * pad, 26)
             self.buttons["strategy"].append((s, r))
             y += 30
-        y += 6
+        y += 4
+
+        self.buttons["boids"] = pygame.Rect(pad, y, W - 2 * pad, 26)
+        y += 32
 
         for key, label in [("n_drones", "Дронов"), ("n_targets", "Целей")]:
             self.buttons[key] = pygame.Rect(pad, y, W - 2 * pad - 70, 28)
@@ -93,6 +92,9 @@ class LeftPanel:
                 if r.collidepoint((mx, my)):
                     self.params["strategy"] = s
                     return None
+            if self.buttons["boids"].collidepoint((mx, my)):
+                self.params["use_boids"] = not self.params["use_boids"]
+                return None
 
             if self.buttons["n_drones_minus"].collidepoint((mx, my)):
                 self.params["n_drones"] = max(1, self.params["n_drones"] - 1)
@@ -116,9 +118,11 @@ class LeftPanel:
             if self.buttons["pause"].collidepoint((mx, my)):
                 return "pause"
             if self.buttons["apply"].collidepoint((mx, my)):
-                 return "apply"
+                if paused or finished:
+                    return "apply"
+                return None
             if self.buttons["restart"].collidepoint((mx, my)):
-                 return "restart"
+                return "restart"
             return None
 
         if e.type == pygame.KEYDOWN:
@@ -128,10 +132,12 @@ class LeftPanel:
                 elif pygame.K_0 <= e.key <= pygame.K_9:
                     self.params["seed"] += chr(e.key)
                 return None
-            if e.key in (pygame.K_KP1, pygame.K_KP2, pygame.K_KP3, pygame.K_KP4):
-                self.params["strategy"] = STRATEGY_ORDER[e.key - pygame.K_KP1]
-            elif e.key in (pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4):
-                self.params["strategy"] = STRATEGY_ORDER[e.key - pygame.K_1]
+            if e.key in (pygame.K_KP1, pygame.K_KP2, pygame.K_KP3):
+                self.params["strategy"] = C.STRATEGY_ORDER[e.key - pygame.K_KP1]
+            elif e.key in (pygame.K_1, pygame.K_2, pygame.K_3):
+                self.params["strategy"] = C.STRATEGY_ORDER[e.key - pygame.K_1]
+            elif e.key == pygame.K_b:
+                self.params["use_boids"] = not self.params["use_boids"]
             elif e.key == pygame.K_LEFT:
                 self.params["n_drones"] = max(1, self.params["n_drones"] - 1)
             elif e.key == pygame.K_RIGHT:
@@ -174,7 +180,6 @@ class LeftPanel:
         pygame.draw.rect(s, PANEL_BG, self.rect)
         pygame.draw.line(s, BORDER, (self.rect.right - 2, 0),
                          (self.rect.right - 2, self.rect.height), 2)
-
         s.blit(self.font.render("Настройки", True, TEXT), (12, 10))
 
         for s_name, r in self.buttons["strategy"]:
@@ -182,6 +187,20 @@ class LeftPanel:
             pygame.draw.rect(s, ACCENT if selected else FIELD_BG, r, border_radius=6)
             pygame.draw.rect(s, BORDER, r, 1, border_radius=6)
             s.blit(self.font.render(s_name, True, TEXT), (r.x + 10, r.y + 4))
+
+        # чекбокс Boids
+        rb = self.buttons["boids"]
+        pygame.draw.rect(s, FIELD_BG, rb, border_radius=4)
+        pygame.draw.rect(s, BORDER, rb, 1, border_radius=4)
+        box = pygame.Rect(rb.x + 8, rb.y + 5, 16, 16)
+        pygame.draw.rect(s, FIELD_BG, box)
+        pygame.draw.rect(s, BORDER, box, 1)
+        if self.params["use_boids"]:
+            pygame.draw.line(s, TEXT, (box.x + 3, box.y + 8),
+                             (box.x + 7, box.y + 12), 2)
+            pygame.draw.line(s, TEXT, (box.x + 7, box.y + 12),
+                             (box.x + 13, box.y + 4), 2)
+        s.blit(self.font.render("Boids", True, TEXT), (rb.x + 30, rb.y + 4))
 
         self._field("n_drones", "Дронов", str(self.params["n_drones"]),
                     self.params["n_drones"] != self.applied["n_drones"])
@@ -199,7 +218,6 @@ class LeftPanel:
 
         pygame.draw.line(s, (30, 30, 30), (12, self.spec_sep_y),
                          (C.LEFT_W - 12, self.spec_sep_y), 2)
-
         for key, label in self.spec_fields:
             v = self.params[key]
             if key == "p_fail":
@@ -210,12 +228,10 @@ class LeftPanel:
                 vs = f"{v:.1f}"
             self._field(key, label, vs, self.params[key] != self.applied[key])
 
-        # кнопки
-        self._button("pause",
-                     "Продолжить" if paused else "Пауза",
+        self._button("pause", "Продолжить" if paused else "Пауза",
                      enabled=not finished,
                      active_color=(230, 200, 120) if paused else ACCENT)
-        self._button("apply", "Применить / Старт",
+        self._button("apply", "Старт",
                      enabled=(paused or finished),
                      active_color=ACCENT)
         self._button("restart", "Перезапуск",
@@ -223,7 +239,7 @@ class LeftPanel:
                      active_color=(200, 210, 240))
 
         if self.has_changes():
-            s.blit(self.font_small.render("Есть изменения → пауза → Применить",
+            s.blit(self.font_small.render("Есть изменения → Старт",
                                           True, (180, 120, 0)),
                    (12, self.rect.height - 22))
         else:

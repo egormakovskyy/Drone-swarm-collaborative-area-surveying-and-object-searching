@@ -6,13 +6,13 @@ import config as C
 class World:
     def __init__(self, seed=None, params=None):
         self.params = params or dict(C.DEFAULTS)
-        self.rng_scene = random.Random(seed)          # позиции целей
-        self.rng_fail = random.Random(seed)           # отказы (воспроизводимо по seed)
+        self.rng_scene = random.Random(seed)
+        self.rng_fail = random.Random(seed)
         self.covered = [[False] * C.GRID_W for _ in range(C.GRID_H)]
-        self.targets = []
+        self.targets = []          # dict(x, y, found)
         self.sim_time = 0.0
         self.finished = False
-        self.finish_reason = None                     # "targets" / "all_dead" / "manual"
+        self.finish_reason = None
 
     def cell_of(self, x, y):
         cx = min(C.GRID_W - 1, max(0, int(x / C.CELL_SIZE)))
@@ -36,22 +36,40 @@ class World:
             used.add(c)
             self.targets.append({"x": x, "y": y, "found": False})
 
+    def cell_covered_at_target(self, t):
+        cx, cy = self.cell_of(t["x"], t["y"])
+        return self.covered[cy][cx]
+
     def check_targets(self, drones):
-        if not self.targets:
-            return
+        """Цель найдена, если расстояние до ближайшей точки её клетки <= sensor."""
         sr = self.params["sensor"]
         for t in self.targets:
             if t["found"]:
                 continue
+            cx, cy = self.cell_of(t["x"], t["y"])
+            # ближайшая точка клетки (cx, cy)
+            x0 = cx * C.CELL_SIZE
+            y0 = cy * C.CELL_SIZE
+            x1 = x0 + C.CELL_SIZE
+            y1 = y0 + C.CELL_SIZE
             for d in drones:
                 if not d.alive:
                     continue
-                if math.hypot(d.x - t["x"], d.y - t["y"]) <= sr:
+                nx = min(max(d.x, x0), x1)
+                ny = min(max(d.y, y0), y1)
+                if math.hypot(nx - d.x, ny - d.y) <= sr:
                     t["found"] = True
                     break
-        if all(t["found"] for t in self.targets):
+        if self.targets and all(t["found"] for t in self.targets):
             self.finished = True
             self.finish_reason = "targets"
 
     def any_alive(self, drones):
         return any(d.alive for d in drones)
+
+    def target_in_cell(self, cx, cy):
+        for i, t in enumerate(self.targets):
+            tcx, tcy = self.cell_of(t["x"], t["y"])
+            if tcx == cx and tcy == cy:
+                return i
+        return None

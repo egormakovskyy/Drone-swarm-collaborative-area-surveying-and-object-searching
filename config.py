@@ -1,3 +1,4 @@
+# config.py
 WORLD_W = 200.0
 WORLD_H = 200.0
 CELL_SIZE = 5.0
@@ -13,6 +14,7 @@ RIGHT_W = 260
 
 DEFAULTS = {
     "strategy": "random",
+    "use_boids": False,
     "n_drones": 5,
     "n_targets": 2,
     "seed": "",
@@ -32,3 +34,5 @@ LIMITS = {
     "p_fail":         (0.0, 0.05),
     "quarantine":     (0.0, 60.0),
 }
+
+STRATEGY_ORDER = ["random", "stigmergy", "zones"]

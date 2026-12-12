@@ -5,7 +5,6 @@ TEXT = (20, 20, 20)
 PANEL_BG = (238, 238, 238)
 BORDER = (120, 120, 120)
 FIELD_BG = (255, 255, 255)
-CHANGED = (255, 240, 150)
 ACCENT = (120, 200, 120)
 DISABLED_BTN = (170, 170, 170)
 FOCUS_BG = (200, 220, 255)
@@ -19,7 +18,13 @@ class LeftPanel:
         self.params = dict(applied_params)
         self.applied = dict(applied_params)
         self.rect = pygame.Rect(0, 0, C.LEFT_W, screen.get_height())
-        self.focus_seed = False
+        self.time_scale = 1
+        self.typed = ""          # набираемое значение
+        self.typed_for = None    # поле, в которое идёт ввод
+        self.ranges = {"n_drones": (1, 10, 1), "n_targets": (1, 3, 1),
+                       "mountain_pct": (0, C.MOUNTAIN_PCT_MAX, 5)}
+        for k, (lo, hi) in C.LIMITS.items():
+            self.ranges[k] = (lo, hi, (hi - lo) / 20)
         self.buttons = {}
         self._layout()
 
@@ -48,14 +53,16 @@ class LeftPanel:
         self.buttons["boids"] = pygame.Rect(pad, y, W - 2 * pad, 26)
         y += 32
 
-        for key, label in [("n_drones", "Дронов"), ("n_targets", "Целей")]:
+        for key, label in [("n_drones", "Дронов"), ("n_targets", "Целей"),
+                           ("mountain_pct", "Горы")]:
             self.buttons[key] = pygame.Rect(pad, y, W - 2 * pad - 70, 28)
             self.buttons[f"{key}_minus"] = pygame.Rect(W - pad - 66, y, 30, 28)
             self.buttons[f"{key}_plus"]  = pygame.Rect(W - pad - 32, y, 30, 28)
             y += 34
 
-        self.buttons["seed"] = pygame.Rect(pad, y, W - 2 * pad, 28)
-        y += 36
+        for key in ("seed_mountains", "seed_targets"):
+            self.buttons[key] = pygame.Rect(pad, y, W - 2 * pad, 28)
+            y += 34
 
         self.spec_sep_y = y
         y += 10
@@ -79,81 +86,140 @@ class LeftPanel:
         self.buttons["pause"]   = pygame.Rect(pad,                  y, bw, 40)
         self.buttons["apply"]   = pygame.Rect(pad + bw + pad,       y, bw, 40)
         self.buttons["restart"] = pygame.Rect(pad + 2 * (bw + pad), y, bw, 40)
+        y += 48
+        self.buttons["time"] = pygame.Rect(pad, y, W - 2 * pad - 70, 28)
+        self.buttons["time_minus"] = pygame.Rect(W - pad - 66, y, 30, 28)
+        self.buttons["time_plus"] = pygame.Rect(W - pad - 32, y, 30, 28)
+
+    def _hovered(self):
+        pos = pygame.mouse.get_pos()
+        for s, r in self.buttons["strategy"]:
+            if r.collidepoint(pos):
+                return "strategy"
+        for key in [*self.ranges, "boids", "seed_mountains", "seed_targets"]:
+            for name in (key, f"{key}_minus", f"{key}_plus"):
+                if name in self.buttons and self.buttons[name].collidepoint(pos):
+                    return key
+        return None
+
+    def _set(self, key, value):
+        lo, hi, step = self.ranges[key]
+        value = min(hi, max(lo, value))
+        self.params[key] = int(round(value)) if isinstance(lo, int) else round(value, 4)
+
+    def _change(self, key, sign):
+        if key == "time":
+            scales = C.TIME_SCALES
+            i = scales.index(self.time_scale) + sign
+            self.time_scale = scales[min(len(scales) - 1, max(0, i))]
+        elif key == "strategy":
+            order = C.STRATEGY_ORDER
+            i = order.index(self.params[key]) + sign
+            self.params[key] = order[i % len(order)]
+        elif key == "boids":
+            self.params["use_boids"] = not self.params["use_boids"]
+        elif key in self.ranges:
+            self._set(key, self.params[key] + sign * self.ranges[key][2])
+
+    def _commit(self):
+        if self.typed_for:
+            try:
+                self._set(self.typed_for, float(self.typed.replace(",", ".")))
+            except ValueError:
+                pass
+        self.typed, self.typed_for = "", None
 
     def handle_event(self, e, paused, finished):
-        if e.type == pygame.MOUSEBUTTONDOWN and e.button == 1:
-            mx, my = e.pos
-            if self.rect.collidepoint((mx, my)):
-                self.focus_seed = self.buttons["seed"].collidepoint((mx, my))
-            else:
-                self.focus_seed = False
+        hover = self._hovered()
+        # ввод числа применяется по Enter, клику или уходу мыши с поля
+        if self.typed_for and (hover != self.typed_for
+                               or e.type == pygame.MOUSEBUTTONDOWN):
+            self._commit()
 
+        if e.type == pygame.MOUSEBUTTONDOWN and e.button == 1:
+            pos = e.pos
             for s, r in self.buttons["strategy"]:
-                if r.collidepoint((mx, my)):
+                if r.collidepoint(pos):
                     self.params["strategy"] = s
                     return None
-            if self.buttons["boids"].collidepoint((mx, my)):
-                self.params["use_boids"] = not self.params["use_boids"]
+            if self.buttons["boids"].collidepoint(pos):
+                self._change("boids", 1)
                 return None
-
-            if self.buttons["n_drones_minus"].collidepoint((mx, my)):
-                self.params["n_drones"] = max(1, self.params["n_drones"] - 1)
-            elif self.buttons["n_drones_plus"].collidepoint((mx, my)):
-                self.params["n_drones"] = min(10, self.params["n_drones"] + 1)
-            elif self.buttons["n_targets_minus"].collidepoint((mx, my)):
-                self.params["n_targets"] = max(1, self.params["n_targets"] - 1)
-            elif self.buttons["n_targets_plus"].collidepoint((mx, my)):
-                self.params["n_targets"] = min(3, self.params["n_targets"] + 1)
-
-            for key, (lo, hi) in C.LIMITS.items():
-                if f"{key}_minus" in self.buttons and \
-                   self.buttons[f"{key}_minus"].collidepoint((mx, my)):
-                    step = (hi - lo) / 20
-                    self.params[key] = max(lo, round(self.params[key] - step, 3))
-                elif f"{key}_plus" in self.buttons and \
-                     self.buttons[f"{key}_plus"].collidepoint((mx, my)):
-                    step = (hi - lo) / 20
-                    self.params[key] = min(hi, round(self.params[key] + step, 3))
-
-            if self.buttons["pause"].collidepoint((mx, my)):
+            for key in [*self.ranges, "time"]:
+                if self.buttons[f"{key}_minus"].collidepoint(pos):
+                    self._change(key, -1)
+                elif self.buttons[f"{key}_plus"].collidepoint(pos):
+                    self._change(key, 1)
+            if self.buttons["pause"].collidepoint(pos):
                 return "pause"
-            if self.buttons["apply"].collidepoint((mx, my)):
-                if paused or finished:
-                    return "apply"
-                return None
-            if self.buttons["restart"].collidepoint((mx, my)):
+            if self.buttons["apply"].collidepoint(pos):
+                return "apply" if paused or finished else None
+            if self.buttons["restart"].collidepoint(pos):
                 return "restart"
             return None
 
-        if e.type == pygame.KEYDOWN:
-            if self.focus_seed:
+        if e.type != pygame.KEYDOWN:
+            return None
+        if e.key == pygame.K_SPACE:
+            return "pause"
+        # по скан-коду, чтобы работало и в русской раскладке
+        ch = e.unicode
+        # клавиши − и + (основной ряд и цифровой блок)
+        if e.scancode in (pygame.KSCAN_MINUS, pygame.KSCAN_KP_MINUS):
+            self._change("time", -1)
+            return None
+        if e.scancode in (pygame.KSCAN_EQUALS, pygame.KSCAN_KP_PLUS):
+            self._change("time", 1)
+            return None
+
+        digit = len(ch) == 1 and ch in "0123456789"
+        if hover:
+            if hover.startswith("seed"):
                 if e.key == pygame.K_BACKSPACE:
-                    self.params["seed"] = self.params["seed"][:-1]
-                elif pygame.K_0 <= e.key <= pygame.K_9:
-                    self.params["seed"] += chr(e.key)
-                return None
-            if e.key in (pygame.K_KP1, pygame.K_KP2, pygame.K_KP3):
-                self.params["strategy"] = C.STRATEGY_ORDER[e.key - pygame.K_KP1]
-            elif e.key in (pygame.K_1, pygame.K_2, pygame.K_3):
-                self.params["strategy"] = C.STRATEGY_ORDER[e.key - pygame.K_1]
-            elif e.key == pygame.K_b:
-                self.params["use_boids"] = not self.params["use_boids"]
-            elif e.key == pygame.K_LEFT:
-                self.params["n_drones"] = max(1, self.params["n_drones"] - 1)
-            elif e.key == pygame.K_RIGHT:
-                self.params["n_drones"] = min(10, self.params["n_drones"] + 1)
-            elif e.key == pygame.K_DOWN:
-                self.params["n_targets"] = max(1, self.params["n_targets"] - 1)
-            elif e.key == pygame.K_UP:
-                self.params["n_targets"] = min(3, self.params["n_targets"] + 1)
-            elif e.key == pygame.K_SPACE:
-                return "pause"
+                    self.params[hover] = self.params[hover][:-1]
+                elif e.key == pygame.K_DELETE:
+                    self.params[hover] = ""
+                elif digit and len(self.params[hover]) < 9:
+                    self.params[hover] += ch
+            elif e.key in (pygame.K_LEFT, pygame.K_DOWN):
+                self.typed, self.typed_for = "", None
+                self._change(hover, -1)
+            elif e.key in (pygame.K_RIGHT, pygame.K_UP):
+                self.typed, self.typed_for = "", None
+                self._change(hover, 1)
+            elif hover in self.ranges:
+                if digit or ch in (".", ","):
+                    self.typed, self.typed_for = (self.typed + ch)[:7], hover
+                elif e.key == pygame.K_BACKSPACE:
+                    self.typed = self.typed[:-1]
+                elif e.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                    self._commit()
+            return None
+
+        # мышь не на параметре — прежние горячие клавиши
+        if e.key in (pygame.K_1, pygame.K_2, pygame.K_3):
+            self.params["strategy"] = C.STRATEGY_ORDER[e.key - pygame.K_1]
+        elif e.key in (pygame.K_KP1, pygame.K_KP2, pygame.K_KP3):
+            self.params["strategy"] = C.STRATEGY_ORDER[e.key - pygame.K_KP1]
+        elif e.key == pygame.K_b:
+            self._change("boids", 1)
+        elif e.key == pygame.K_LEFT:
+            self._change("n_drones", -1)
+        elif e.key == pygame.K_RIGHT:
+            self._change("n_drones", 1)
+        elif e.key == pygame.K_DOWN:
+            self._change("n_targets", -1)
+        elif e.key == pygame.K_UP:
+            self._change("n_targets", 1)
         return None
 
-    def _field(self, name, label, value_str, changed):
+    def _field(self, name, label, value_str):
         s = self.screen
         box = self.buttons[name]
-        pygame.draw.rect(s, CHANGED if changed else FIELD_BG, box, border_radius=4)
+        key_hover = self._hovered() == name
+        pygame.draw.rect(s, FOCUS_BG if key_hover else FIELD_BG, box, border_radius=4)
+        if self.typed_for == name:
+            value_str = self.typed + "_"
         pygame.draw.rect(s, BORDER, box, 1, border_radius=4)
         s.blit(self.font.render(f"{label}: {value_str}", True, TEXT),
                (box.x + 8, box.y + 4))
@@ -202,19 +268,19 @@ class LeftPanel:
                              (box.x + 13, box.y + 4), 2)
         s.blit(self.font.render("Boids", True, TEXT), (rb.x + 30, rb.y + 4))
 
-        self._field("n_drones", "Дронов", str(self.params["n_drones"]),
-                    self.params["n_drones"] != self.applied["n_drones"])
-        self._field("n_targets", "Целей", str(self.params["n_targets"]),
-                    self.params["n_targets"] != self.applied["n_targets"])
+        self._field("n_drones", "Дронов", str(self.params["n_drones"]))
+        self._field("n_targets", "Целей", str(self.params["n_targets"]))
+        self._field("mountain_pct", "Горы", f'{self.params["mountain_pct"]}%')
 
-        box = self.buttons["seed"]
-        changed = self.params["seed"] != self.applied["seed"]
-        color = FOCUS_BG if self.focus_seed else (CHANGED if changed else FIELD_BG)
-        pygame.draw.rect(s, color, box, border_radius=4)
-        pygame.draw.rect(s, BORDER, box, 1, border_radius=4)
-        seed_txt = self.params["seed"] or "(случайно)"
-        s.blit(self.font.render(f"Сид: {seed_txt}", True, TEXT),
-               (box.x + 10, box.y + 4))
+        for key, label in (("seed_mountains", "Сид гор"),
+                           ("seed_targets", "Сид целей")):
+            box = self.buttons[key]
+            color = FOCUS_BG if self._hovered() == key else FIELD_BG
+            pygame.draw.rect(s, color, box, border_radius=4)
+            pygame.draw.rect(s, BORDER, box, 1, border_radius=4)
+            txt = self.params[key] or "(случайно)"
+            s.blit(self.font.render(f"{label}: {txt}", True, TEXT),
+                   (box.x + 10, box.y + 4))
 
         pygame.draw.line(s, (30, 30, 30), (12, self.spec_sep_y),
                          (C.LEFT_W - 12, self.spec_sep_y), 2)
@@ -223,10 +289,12 @@ class LeftPanel:
             if key == "p_fail":
                 vs = f"{v:.4f}"
             elif key in ("quarantine", "comm_interval"):
-                vs = f"{v:.2f} с"
+                vs = f"{v:.1f}"
             else:
                 vs = f"{v:.1f}"
-            self._field(key, label, vs, self.params[key] != self.applied[key])
+            self._field(key, label, vs)
+
+        self._field("time", "Время", f"x{self.time_scale}")
 
         self._button("pause", "Продолжить" if paused else "Пауза",
                      enabled=not finished,

@@ -14,6 +14,7 @@ PANEL_BG = (238, 238, 238)
 BORDER = (120, 120, 120)
 GRAY_OVERLAY = (140, 140, 140, 150)
 SECTOR_COLOR = (80, 180, 240)
+MOUNTAIN_EDGE = (70, 70, 76)
 
 
 def make_window():
@@ -54,29 +55,28 @@ def draw_world(screen, world, drones, params, drone_view=None):
             for cx in range(C.GRID_W):
                 if world.covered[cy][cx]:
                     _fill_cell(screen, ox, oy, cx, cy, ROSE)
+        _draw_mountains(screen, ox, oy, world.mountain_cells, world.seen_mountains)
         _draw_targets_all(screen, ox, oy, world)
-        _draw_drone_links(screen, ox, oy, drones, params)
+        _draw_drone_links(screen, ox, oy, drones, params, world)
         _draw_drones(screen, ox, oy, drones)
     else:
         d = drone_view
         # карта выбранного дрона
         if params["strategy"] == "random":
-            sr = params["sensor"]
-            r_cells = int(math.ceil(sr / C.CELL_SIZE))
-            cx0, cy0 = world.cell_of(d.x, d.y)
-            for dy in range(-r_cells, r_cells + 1):
-                for dx in range(-r_cells, r_cells + 1):
-                    cx, cy = cx0 + dx, cy0 + dy
-                    if 0 <= cx < C.GRID_W and 0 <= cy < C.GRID_H:
-                        wx = (cx + 0.5) * C.CELL_SIZE
-                        wy = (cy + 0.5) * C.CELL_SIZE
-                        if math.hypot(wx - d.x, wy - d.y) <= sr:
-                            _fill_cell(screen, ox, oy, cx, cy, ROSE)
+            # у случайного блуждания нет памяти: видно только то, что в обзоре сейчас
+            seen_mtn = set()
+            for cx, cy in d.visible_cells(world):
+                if world.mountains[cy][cx]:
+                    seen_mtn.add((cx, cy))
+                else:
+                    _fill_cell(screen, ox, oy, cx, cy, ROSE)
+            _draw_mountains(screen, ox, oy, seen_mtn, seen_mtn)
         else:
             for cy in range(C.GRID_H):
                 for cx in range(C.GRID_W):
-                    if d.map[cy][cx]:
+                    if d.map[cy][cx] and not d.mtn[cy][cx]:
                         _fill_cell(screen, ox, oy, cx, cy, ROSE)
+            _draw_mountains(screen, ox, oy, d.mtn_cells, d.mtn_cells)
         # сектор зоны (исходный) — голубой пунктир
         if params["strategy"] == "zones" and d.sector_span is not None:
             _draw_sector(screen, ox, oy, d)
@@ -90,13 +90,14 @@ def draw_world(screen, world, drones, params, drone_view=None):
         # дроны: видны в радиусе связи
         cr = params["comm_radius"]
         visible = [x for x in drones if x.alive and
-                   (x is d or math.hypot(x.x - d.x, x.y - d.y) <= cr)]
+                   (x is d or (math.hypot(x.x - d.x, x.y - d.y) <= cr
+                               and world.los(d.x, d.y, x.x, x.y)))]
         # линии связи: транзитивная сеть среди видимых (только zones)
         if params["strategy"] == "zones":
             for i in range(len(visible)):
                 for j in range(i + 1, len(visible)):
                     a, b = visible[i], visible[j]
-                    if math.hypot(a.x - b.x, a.y - b.y) <= cr:
+                    if math.hypot(a.x - b.x, a.y - b.y) <= cr and world.los(a.x, a.y, b.x, b.y):
                         pa = (ox + int(a.x * C.WINDOW_SCALE), oy + int(a.y * C.WINDOW_SCALE))
                         pb = (ox + int(b.x * C.WINDOW_SCALE), oy + int(b.y * C.WINDOW_SCALE))
                         pygame.draw.line(screen, LINK, pa, pb, 2)
@@ -146,7 +147,31 @@ def _draw_targets_all(screen, ox, oy, world):
         _star(screen, color, px, py, 6)
 
 
-def _draw_drone_links(screen, ox, oy, drones, params):
+def _draw_mountains(screen, ox, oy, cells, explored):
+    """Горы: неразведанные клетки серые, разведанные — коричневые."""
+    ps = int(C.CELL_SIZE * C.WINDOW_SCALE)
+    for cx, cy in cells:
+        px = ox + cx * ps
+        py = oy + cy * ps
+        shade = 108 + ((cx * 31 + cy * 17) % 4) * 6
+        color = ((shade + 70, shade + 25, shade - 10) if (cx, cy) in explored
+                 else (shade, shade, shade + 4))
+        pygame.draw.rect(screen, color, (px, py, ps + 1, ps + 1))
+    # тёмный контур по внешней границе гор
+    for cx, cy in cells:
+        px = ox + cx * ps
+        py = oy + cy * ps
+        if (cx, cy - 1) not in cells:
+            pygame.draw.line(screen, MOUNTAIN_EDGE, (px, py), (px + ps, py), 2)
+        if (cx, cy + 1) not in cells:
+            pygame.draw.line(screen, MOUNTAIN_EDGE, (px, py + ps), (px + ps, py + ps), 2)
+        if (cx - 1, cy) not in cells:
+            pygame.draw.line(screen, MOUNTAIN_EDGE, (px, py), (px, py + ps), 2)
+        if (cx + 1, cy) not in cells:
+            pygame.draw.line(screen, MOUNTAIN_EDGE, (px + ps, py), (px + ps, py + ps), 2)
+
+
+def _draw_drone_links(screen, ox, oy, drones, params, world):
     # линии только для zones
     if params["strategy"] != "zones":
         return
@@ -155,7 +180,7 @@ def _draw_drone_links(screen, ox, oy, drones, params):
     for i in range(len(alive)):
         for j in range(i + 1, len(alive)):
             a, b = alive[i], alive[j]
-            if math.hypot(a.x - b.x, a.y - b.y) <= cr:
+            if math.hypot(a.x - b.x, a.y - b.y) <= cr and world.los(a.x, a.y, b.x, b.y):
                 pa = (ox + int(a.x * C.WINDOW_SCALE), oy + int(a.y * C.WINDOW_SCALE))
                 pb = (ox + int(b.x * C.WINDOW_SCALE), oy + int(b.y * C.WINDOW_SCALE))
                 pygame.draw.line(screen, LINK, pa, pb, 2)
@@ -223,9 +248,11 @@ def draw_right_panel(screen, font, font_small, world, drones, params, paused, dr
     screen.blit(font.render("Статистика", True, TEXT), (x0 + 12, y)); y += 28
     for k, v in [("Стратегия", params["strategy"]),
                  ("Boids", "да" if params["use_boids"] else "нет"),
+                 ("Горы", f"{100 * len(world.mountain_cells) / (C.GRID_W * C.GRID_H):.0f}% карты"),
                  ("Живых", f"{alive}/{len(drones)}"),
                  ("Время", f"{world.sim_time:7.2f} с"),
-                 ("Целей найдено", f"{found}/{total}")]:
+                 ("Целей найдено", f"{found}/{total}"),
+                 ("Скорость времени", f"x{params.get('time_scale', 1)}")]:
         screen.blit(font.render(f"{k}:", True, TEXT), (x0 + 12, y))
         screen.blit(font.render(str(v), True, TEXT), (x0 + 12, y + 18))
         y += 44
@@ -236,8 +263,11 @@ def draw_right_panel(screen, font, font_small, world, drones, params, paused, dr
         screen.blit(font_small.render(f"Вид от дрона #{drone_view.id}",
                                       True, (60, 60, 160)), (x0 + 12, y)); y += 22
 
-    y = H - 90
+    y = H - 180
     pygame.draw.line(screen, BORDER, (x0 + 12, y - 6), (x0 + W - 12, y - 6), 1)
+    for hint in ("− и + — скорость времени", "Мышь на поле + клавиши",
+                 "ЛКМ по клетке — гора", "ПКМ по карте — цель", "R — сбросить правки"):
+        screen.blit(font_small.render(hint, True, TEXT), (x0 + 12, y)); y += 18
     screen.blit(font_small.render("Space — пауза", True, TEXT), (x0 + 12, y)); y += 18
     screen.blit(font_small.render("Esc — выход из программы", True, TEXT), (x0 + 12, y)); y += 18
     screen.blit(font_small.render("ЛКМ по дрону — вид от дрона", True, TEXT), (x0 + 12, y)); y += 18

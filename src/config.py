@@ -9,7 +9,7 @@ DT = 1.0 / 60.0
 FPS = 60
 WINDOW_SCALE = 3
 
-LEFT_W = 300
+LEFT_W = 305
 RIGHT_W = 260
 
 DEFAULTS = {
@@ -17,7 +17,9 @@ DEFAULTS = {
     "use_boids": False,
     "n_drones": 5,
     "n_targets": 2,
-    "seed": "",
+    "mountain_pct": 10,
+    "seed_mountains": "",
+    "seed_targets": "",
     "speed": 18.0,
     "sensor": 9.0,
     "comm_radius": 35.0,
@@ -35,4 +37,13 @@ LIMITS = {
     "quarantine":     (0.0, 60.0),
 }
 
+TIME_SCALES = [0.25, 0.5, 1, 2, 4, 8, 16]
+
 STRATEGY_ORDER = ["random", "stigmergy", "zones"]
+
+# --- горы ---
+MOUNTAIN_PCT_MAX = 40         # максимум покрытия карты горами, %
+MOUNTAIN_MIN_CELLS = 12       # размер одной горы (в клетках сетки)
+MOUNTAIN_MAX_CELLS = 40
+MOUNTAIN_START_CLEAR = 15.0   # радиус вокруг центра карты (точка старта), свободный от гор
+TURN_RATE = 6.0   # рад/с — максимальная угловая скорость дрона

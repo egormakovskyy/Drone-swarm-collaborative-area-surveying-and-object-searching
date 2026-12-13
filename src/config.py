@@ -47,3 +47,6 @@ MOUNTAIN_MIN_CELLS = 12       # размер одной горы (в клетк�
 MOUNTAIN_MAX_CELLS = 40
 MOUNTAIN_START_CLEAR = 15.0   # радиус вокруг центра карты (точка старта), свободный от гор
 TURN_RATE = 6.0   # рад/с — максимальная угловая скорость дрона
+
+EXPERIMENT_PARAMS = ["speed", "sensor", "comm_radius", "comm_interval", "p_fail", "mountain_pct"]
+SAFETY_TIMEOUT = 600.0  # Максимальное модельное время одного эксперимента, с

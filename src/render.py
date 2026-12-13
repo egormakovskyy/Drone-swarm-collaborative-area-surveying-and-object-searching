@@ -1,282 +1,524 @@
-import pygame
+"""Pygame drawing, visual assets and map coordinates."""
+
 import math
+from collections import deque
+from functools import lru_cache
+from pathlib import Path
+
+import pygame
+
 import config as C
 
-GREEN = (60, 160, 80)
-ROSE = (235, 190, 200)
-DRONE_ALIVE = (40, 40, 220)
-DRONE_DEAD = (20, 20, 20)
-TARGET = (240, 210, 40)
-TARGET_FOUND = (200, 60, 200)
-LINK = (40, 60, 120)
-TEXT = (20, 20, 20)
-PANEL_BG = (238, 238, 238)
-BORDER = (120, 120, 120)
-GRAY_OVERLAY = (140, 140, 140, 150)
-SECTOR_COLOR = (80, 180, 240)
-MOUNTAIN_EDGE = (70, 70, 76)
+CANVAS = (12, 24, 28)
+PANEL = (19, 34, 39)
+FIELD = (26, 45, 51)
+BORDER = (42, 62, 68)
+TEXT = (235, 245, 242)
+MUTED = (158, 181, 182)
+ACCENT = (105, 225, 190)
+AMBER = (255, 195, 107)
+DANGER = (244, 133, 127)
+
+MIN_SIZE = (1184, 720)
 
 
-def make_window():
-    pygame.init()
-    world_w = int(C.WORLD_W * C.WINDOW_SCALE)
-    world_h = int(C.WORLD_H * C.WINDOW_SCALE)
-    W = C.LEFT_W + world_w + C.RIGHT_W
-    H = max(world_h, 720)
-    screen = pygame.display.set_mode((W, H))
-    font = pygame.font.SysFont("consolas", 16)
-    font_small = pygame.font.SysFont("consolas", 13)
-    return screen, font, font_small
+class Layout:
+    def __init__(self, size):
+        width, height = size
+        self.size = size
+        self.help = pygame.Rect(16, height - 56, width - 32, 46)
+        panel_height = self.help.top - 94
+        left_width, right_width, gap = 244, 294, 16
+        available = width - left_width - right_width - 4 * gap
+        scale = min(available / C.WORLD_W, panel_height / C.WORLD_H)
+        map_width, map_height = (
+            round(C.WORLD_W * scale),
+            round(C.WORLD_H * scale),
+        )
+        start = (width - left_width - right_width - map_width - 2 * gap) // 2
+        self.left = pygame.Rect(start, 82, left_width, panel_height)
+        map_top = self.left.y + (panel_height - map_height) // 2
+        self.map = pygame.Rect(
+            self.left.right + gap, map_top, map_width, map_height
+        )
+        self.right = pygame.Rect(
+            self.map.right + gap, 82, right_width, panel_height
+        )
+
+    def world_to_map(self, x, y):
+        return (
+            round(x * self.map.width / C.WORLD_W),
+            round(y * self.map.height / C.WORLD_H),
+        )
+
+    def screen_to_world(self, pos):
+        return (
+            (pos[0] - self.map.x) * C.WORLD_W / self.map.width,
+            (pos[1] - self.map.y) * C.WORLD_H / self.map.height,
+        )
+
+    def cell_rect(self, cx, cy):
+        x, y = self.world_to_map(cx * C.CELL_SIZE, cy * C.CELL_SIZE)
+        end_x, end_y = self.world_to_map(
+            (cx + 1) * C.CELL_SIZE, (cy + 1) * C.CELL_SIZE
+        )
+        return pygame.Rect(x, y, end_x - x, end_y - y)
+
+    def drone_at(self, pos, drones, selected=None):
+        x, y = pos[0] - self.map.x, pos[1] - self.map.y
+        nearby = []
+        for drone in drones:
+            if drone.alive:
+                dx, dy = self.world_to_map(drone.x, drone.y)
+                nearby.append((math.hypot(dx - x, dy - y), drone))
+        distance, drone = min(
+            nearby,
+            key=lambda item: (item[0], item[1] is not selected, -item[1].id),
+            default=(math.inf, None),
+        )
+        return drone if distance <= 16 else None
 
 
-def world_origin():
-    return (C.LEFT_W, 0)
+class Fonts:
+    def __init__(self):
+        family = "segoeui,dejavusans,arial"
+        self.small = pygame.font.SysFont(family, 12)
+        self.body = pygame.font.SysFont(family, 14)
+        self.heading = pygame.font.SysFont(family, 17, bold=True)
+        self.title = pygame.font.SysFont(family, 23, bold=True)
+        self.metric = pygame.font.SysFont(family, 34, bold=True)
+        self.mono = pygame.font.SysFont("consolas,dejavusansmono", 12)
 
 
-def _sector_angle_of_cell(cx, cy):
-    wx, wy = (cx + 0.5) * C.CELL_SIZE, (cy + 0.5) * C.CELL_SIZE
-    return math.atan2(wy - C.WORLD_H / 2, wx - C.WORLD_W / 2)
+class Window:
+    """Draw at the window resolution or scale to fit a small window."""
 
+    def __init__(self):
+        pygame.init()
+        width, height = pygame.display.get_desktop_sizes()[0]
+        self.windowed_size = (
+            min(1440, max(640, width - 64)),
+            min(900, max(480, height - 100)),
+        )
+        if pygame.display.get_driver() == "dummy":
+            self.windowed_size = MIN_SIZE
+        self.fullscreen = False
+        pygame.display.set_mode(self.windowed_size, pygame.RESIZABLE)
+        pygame.display.set_caption("Поиск в горах · Симулятор роя")
+        self.layout = None
+        self.display = None
+        self.display_size = None
+        self.refresh()
 
-def _angle_in_sector(ang, center, span):
-    diff = (ang - center + math.pi) % (2 * math.pi) - math.pi
-    return abs(diff) <= span / 2
+    def refresh(self):
+        display = pygame.display.get_surface()
+        width, height = display.get_size()
+        canvas_size = (max(width, MIN_SIZE[0]), max(height, MIN_SIZE[1]))
+        size_changed = self.layout is None or self.layout.size != canvas_size
+        if size_changed:
+            self.layout = Layout(canvas_size)
+        changed = (
+            self.display_size != (width, height) or self.display is not display
+        )
+        if changed:
+            self.display = display
+            self.display_size = (width, height)
+            if (width, height) == canvas_size:
+                self.canvas = display
+                self.output = display.get_rect()
+            else:
+                self.canvas = pygame.Surface(canvas_size).convert()
+                self.output = self.canvas.get_rect().fit(display.get_rect())
+                self.output.size = (
+                    max(1, self.output.width),
+                    max(1, self.output.height),
+                )
+        return changed
 
-
-def draw_world(screen, world, drones, params, drone_view=None):
-    ox, oy = world_origin()
-    ww = int(C.WORLD_W * C.WINDOW_SCALE)
-    wh = int(C.WORLD_H * C.WINDOW_SCALE)
-    pygame.draw.rect(screen, GREEN, (ox, oy, ww, wh))
-
-    if drone_view is None:
-        # всевидящий режим
-        for cy in range(C.GRID_H):
-            for cx in range(C.GRID_W):
-                if world.covered[cy][cx]:
-                    _fill_cell(screen, ox, oy, cx, cy, ROSE)
-        _draw_mountains(screen, ox, oy, world.mountain_cells, world.seen_mountains)
-        _draw_targets_all(screen, ox, oy, world)
-        _draw_drone_links(screen, ox, oy, drones, params, world)
-        _draw_drones(screen, ox, oy, drones)
-    else:
-        d = drone_view
-        # карта выбранного дрона
-        if params["strategy"] == "random":
-            # у случайного блуждания нет памяти: видно только то, что в обзоре сейчас
-            seen_mtn = set()
-            for cx, cy in d.visible_cells(world):
-                if world.mountains[cy][cx]:
-                    seen_mtn.add((cx, cy))
-                else:
-                    _fill_cell(screen, ox, oy, cx, cy, ROSE)
-            _draw_mountains(screen, ox, oy, seen_mtn, seen_mtn)
+    def toggle_fullscreen(self):
+        if not self.fullscreen:
+            self.windowed_size = self.display.get_size()
+            pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
         else:
-            for cy in range(C.GRID_H):
-                for cx in range(C.GRID_W):
-                    if d.map[cy][cx] and not d.mtn[cy][cx]:
-                        _fill_cell(screen, ox, oy, cx, cy, ROSE)
-            _draw_mountains(screen, ox, oy, d.mtn_cells, d.mtn_cells)
-        # сектор зоны (исходный) — голубой пунктир
-        if params["strategy"] == "zones" and d.sector_span is not None:
-            _draw_sector(screen, ox, oy, d)
-        # цели: только известные дрону
-        for idx, (tx, ty) in d.known_targets.items():
-            t = world.targets[idx]
-            color = TARGET_FOUND if t["found"] else TARGET
-            px = ox + int(tx * C.WINDOW_SCALE)
-            py = oy + int(ty * C.WINDOW_SCALE)
-            _star(screen, color, px, py, 6)
-        # дроны: видны в радиусе связи
-        cr = params["comm_radius"]
-        visible = [x for x in drones if x.alive and
-                   (x is d or (math.hypot(x.x - d.x, x.y - d.y) <= cr
-                               and world.los(d.x, d.y, x.x, x.y)))]
-        # линии связи: транзитивная сеть среди видимых (только zones)
-        if params["strategy"] == "zones":
-            for i in range(len(visible)):
-                for j in range(i + 1, len(visible)):
-                    a, b = visible[i], visible[j]
-                    if math.hypot(a.x - b.x, a.y - b.y) <= cr and world.los(a.x, a.y, b.x, b.y):
-                        pa = (ox + int(a.x * C.WINDOW_SCALE), oy + int(a.y * C.WINDOW_SCALE))
-                        pb = (ox + int(b.x * C.WINDOW_SCALE), oy + int(b.y * C.WINDOW_SCALE))
-                        pygame.draw.line(screen, LINK, pa, pb, 2)
-        # сам дрон и другие
-        for x in visible:
-            px = ox + int(x.x * C.WINDOW_SCALE)
-            py = oy + int(x.y * C.WINDOW_SCALE)
-            color = DRONE_ALIVE if x is d else (100, 100, 200)
-            pygame.draw.circle(screen, color, (px, py), 6)
-            ex = px + int(10 * math.cos(x.angle))
-            ey = py + int(10 * math.sin(x.angle))
-            pygame.draw.line(screen, color, (px, py), (ex, ey), 2)
+            pygame.display.set_mode(self.windowed_size, pygame.RESIZABLE)
+        self.fullscreen = not self.fullscreen
+        self.refresh()
 
-    pygame.draw.rect(screen, BORDER, (ox, oy, ww, wh), 2)
+    def position(self, pointer):
+        x, y = pointer
+        return (
+            (x - self.output.x) * self.layout.size[0] // self.output.width,
+            (y - self.output.y) * self.layout.size[1] // self.output.height,
+        )
 
-    if world.finished:
-        overlay = pygame.Surface((ww, wh), pygame.SRCALPHA)
-        overlay.fill(GRAY_OVERLAY)
-        screen.blit(overlay, (ox, oy))
-        reason = {"targets": "Все цели найдены",
-                  "all_dead": "Все дроны вышли из строя",
-                  "manual": "Остановлено пользователем"}.get(world.finish_reason, "")
-        if reason:
-            font_big = pygame.font.SysFont("consolas", 22, bold=True)
-            t1 = font_big.render("ЗАВЕРШЕНО", True, (60, 30, 30))
-            screen.blit(t1, (ox + ww // 2 - t1.get_width() // 2, oy + wh // 2 - 40))
-            t2 = font_big.render(reason, True, (60, 30, 30))
-            screen.blit(t2, (ox + ww // 2 - t2.get_width() // 2, oy + wh // 2 + 0))
-            t3 = pygame.font.SysFont("consolas", 16).render(
-                "Перезапуск — начать заново", True, (60, 30, 30))
-            screen.blit(t3, (ox + ww // 2 - t3.get_width() // 2, oy + wh // 2 + 36))
+    def present(self):
+        if self.canvas is not self.display:
+            self.display.fill(CANVAS)
+            self.display.blit(
+                pygame.transform.smoothscale(self.canvas, self.output.size),
+                self.output,
+            )
+        pygame.display.flip()
 
 
-def _fill_cell(screen, ox, oy, cx, cy, color):
-    px = ox + int(cx * C.CELL_SIZE * C.WINDOW_SCALE)
-    py = oy + int(cy * C.CELL_SIZE * C.WINDOW_SCALE)
-    pw = int(C.CELL_SIZE * C.WINDOW_SCALE) + 1
-    ph = int(C.CELL_SIZE * C.WINDOW_SCALE) + 1
-    pygame.draw.rect(screen, color, (px, py, pw, ph))
+@lru_cache(maxsize=1024)
+def _text_image(font, value, color):
+    return font.render(value, True, color)
 
 
-def _draw_targets_all(screen, ox, oy, world):
-    for t in world.targets:
-        color = TARGET_FOUND if t["found"] else TARGET
-        px = ox + int(t["x"] * C.WINDOW_SCALE)
-        py = oy + int(t["y"] * C.WINDOW_SCALE)
-        _star(screen, color, px, py, 6)
+def label(surface, font, value, pos, color=TEXT, anchor="topleft"):
+    image = _text_image(font, str(value), color)
+    surface.blit(image, image.get_rect(**{anchor: pos}))
 
 
-def _draw_mountains(screen, ox, oy, cells, explored):
-    """Горы: неразведанные клетки серые, разведанные — коричневые."""
-    ps = int(C.CELL_SIZE * C.WINDOW_SCALE)
-    for cx, cy in cells:
-        px = ox + cx * ps
-        py = oy + cy * ps
-        shade = 108 + ((cx * 31 + cy * 17) % 4) * 6
-        color = ((shade + 70, shade + 25, shade - 10) if (cx, cy) in explored
-                 else (shade, shade, shade + 4))
-        pygame.draw.rect(screen, color, (px, py, ps + 1, ps + 1))
-    # тёмный контур по внешней границе гор
-    for cx, cy in cells:
-        px = ox + cx * ps
-        py = oy + cy * ps
-        if (cx, cy - 1) not in cells:
-            pygame.draw.line(screen, MOUNTAIN_EDGE, (px, py), (px + ps, py), 2)
-        if (cx, cy + 1) not in cells:
-            pygame.draw.line(screen, MOUNTAIN_EDGE, (px, py + ps), (px + ps, py + ps), 2)
-        if (cx - 1, cy) not in cells:
-            pygame.draw.line(screen, MOUNTAIN_EDGE, (px, py), (px, py + ps), 2)
-        if (cx + 1, cy) not in cells:
-            pygame.draw.line(screen, MOUNTAIN_EDGE, (px + ps, py), (px + ps, py + ps), 2)
+def panel(surface, rect, fill=PANEL, radius=12):
+    pygame.draw.rect(surface, fill, rect, border_radius=radius)
+    pygame.draw.rect(surface, BORDER, rect, width=1, border_radius=radius)
 
 
-def _draw_drone_links(screen, ox, oy, drones, params, world):
-    # линии только для zones
-    if params["strategy"] != "zones":
-        return
-    alive = [d for d in drones if d.alive]
-    cr = params["comm_radius"]
-    for i in range(len(alive)):
-        for j in range(i + 1, len(alive)):
-            a, b = alive[i], alive[j]
-            if math.hypot(a.x - b.x, a.y - b.y) <= cr and world.los(a.x, a.y, b.x, b.y):
-                pa = (ox + int(a.x * C.WINDOW_SCALE), oy + int(a.y * C.WINDOW_SCALE))
-                pb = (ox + int(b.x * C.WINDOW_SCALE), oy + int(b.y * C.WINDOW_SCALE))
-                pygame.draw.line(screen, LINK, pa, pb, 2)
+def clock_text(seconds):
+    minutes, seconds = divmod(int(seconds + 1e-7), 60)
+    return f"{minutes:02}:{seconds:02}"
 
 
-def _draw_drones(screen, ox, oy, drones):
-    for d in drones:
-        if d.alive:
-            continue
-        px = ox + int(d.x * C.WINDOW_SCALE)
-        py = oy + int(d.y * C.WINDOW_SCALE)
-        pygame.draw.circle(screen, DRONE_DEAD, (px, py), 4)
-    for d in drones:
-        if not d.alive:
-            continue
-        px = ox + int(d.x * C.WINDOW_SCALE)
-        py = oy + int(d.y * C.WINDOW_SCALE)
-        pygame.draw.circle(screen, DRONE_ALIVE, (px, py), 6)
-        ex = px + int(10 * math.cos(d.angle))
-        ey = py + int(10 * math.sin(d.angle))
-        pygame.draw.line(screen, DRONE_ALIVE, (px, py), (ex, ey), 2)
+def drone_name(drone):
+    return f"D-{drone.id + 1:02}"
 
 
-def _draw_sector(screen, ox, oy, d):
-    cx = ox + int(C.WORLD_W / 2 * C.WINDOW_SCALE)
-    cy = oy + int(C.WORLD_H / 2 * C.WINDOW_SCALE)
-    r = max(C.WORLD_W, C.WORLD_H) * C.WINDOW_SCALE
-    a1 = d.sector_angle - d.sector_span / 2
-    a2 = d.sector_angle + d.sector_span / 2
-    # две границы сектора — пунктиром
-    for ang in (a1, a2):
-        _dashed_line(screen, (cx, cy),
-                     (cx + int(r * math.cos(ang)), cy + int(r * math.sin(ang))),
-                     SECTOR_COLOR)
+def map_counts(world):
+    covered = sum(sum(row) for row in world.covered)
+    free = C.GRID_W * C.GRID_H - len(world.mountain_cells)
+    return covered, free
 
 
-def _dashed_line(screen, p1, p2, color, dash=8, gap=6):
-    x1, y1 = p1; x2, y2 = p2
-    length = math.hypot(x2 - x1, y2 - y1)
-    if length < 1:
-        return
-    ux, uy = (x2 - x1) / length, (y2 - y1) / length
-    t = 0.0
-    while t < length:
-        xa = x1 + ux * t
-        ya = y1 + uy * t
-        xb = x1 + ux * min(t + dash, length)
-        yb = y1 + uy * min(t + dash, length)
-        pygame.draw.line(screen, color, (xa, ya), (xb, yb), 2)
-        t += dash + gap
+def connected(a, b, world, radius):
+    return math.hypot(a.x - b.x, a.y - b.y) <= radius and world.los(
+        a.x, a.y, b.x, b.y
+    )
 
 
-def draw_right_panel(screen, font, font_small, world, drones, params, paused, drone_view=None):
-    x0 = C.LEFT_W + int(C.WORLD_W * C.WINDOW_SCALE)
-    W = C.RIGHT_W
-    H = screen.get_height()
-    pygame.draw.rect(screen, PANEL_BG, (x0, 0, W, H))
-    pygame.draw.line(screen, BORDER, (x0, 0), (x0, H), 2)
-
-    alive = sum(1 for d in drones if d.alive)
-    found = sum(1 for t in world.targets if t["found"])
-    total = len(world.targets)
-
-    y = 14
-    screen.blit(font.render("Статистика", True, TEXT), (x0 + 12, y)); y += 28
-    for k, v in [("Стратегия", params["strategy"]),
-                 ("Boids", "да" if params["use_boids"] else "нет"),
-                 ("Горы", f"{100 * len(world.mountain_cells) / (C.GRID_W * C.GRID_H):.0f}% карты"),
-                 ("Живых", f"{alive}/{len(drones)}"),
-                 ("Время", f"{world.sim_time:7.2f} с"),
-                 ("Целей найдено", f"{found}/{total}"),
-                 ("Скорость времени", f"x{params.get('time_scale', 1)}")]:
-        screen.blit(font.render(f"{k}:", True, TEXT), (x0 + 12, y))
-        screen.blit(font.render(str(v), True, TEXT), (x0 + 12, y + 18))
-        y += 44
-
-    if paused:
-        screen.blit(font.render("ПАУЗА", True, (200, 30, 30)), (x0 + 12, y)); y += 26
-    if drone_view is not None:
-        screen.blit(font_small.render(f"Вид от дрона #{drone_view.id}",
-                                      True, (60, 60, 160)), (x0 + 12, y)); y += 22
-
-    y = H - 180
-    pygame.draw.line(screen, BORDER, (x0 + 12, y - 6), (x0 + W - 12, y - 6), 1)
-    for hint in ("− и + — скорость времени", "Мышь на поле + клавиши",
-                 "ЛКМ по клетке — гора", "ПКМ по карте — цель", "R — сбросить правки"):
-        screen.blit(font_small.render(hint, True, TEXT), (x0 + 12, y)); y += 18
-    screen.blit(font_small.render("Space — пауза", True, TEXT), (x0 + 12, y)); y += 18
-    screen.blit(font_small.render("Esc — выход из программы", True, TEXT), (x0 + 12, y)); y += 18
-    screen.blit(font_small.render("ЛКМ по дрону — вид от дрона", True, TEXT), (x0 + 12, y)); y += 18
+def _adjacent(cx, cy):
+    return ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1))
 
 
-def _star(screen, color, cx, cy, r):
-    pts = []
-    for k in range(10):
-        ang = -math.pi / 2 + k * math.pi / 5
-        rr = r if k % 2 == 0 else r * 0.45
-        pts.append((cx + rr * math.cos(ang), cy + rr * math.sin(ang)))
-    pygame.draw.polygon(screen, color, pts)
+class Terrain:
+    """Cache the terrain for a particular obstacle grid and map seed."""
+
+    def __init__(self):
+        path = Path(__file__).with_name("assets") / "terrain.jpg"
+        atlas = pygame.image.load(path).convert()
+        half = atlas.get_width() // 2
+        height = atlas.get_height()
+        self.grass_texture = atlas.subsurface((0, 0, half, height))
+        self.rock_texture = atlas.subsurface((half, 0, half, height))
+
+    def resize(self, size):
+        self.size = size
+        self.grass = pygame.transform.smoothscale(self.grass_texture, size)
+        self.rock = pygame.transform.smoothscale(self.rock_texture, size)
+        self.grass.fill((224, 233, 211), special_flags=pygame.BLEND_RGB_MULT)
+        self._key = None
+        self._cached = None
+
+    def draw(self, cells, seed):
+        key = (frozenset(cells), seed)
+        if key == self._key:
+            return self._cached
+
+        shift = sum(map(ord, str(seed or "")))
+        terrain = pygame.transform.flip(
+            self.grass, bool(shift % 2), bool(shift % 3)
+        )
+        if cells:
+            mask = pygame.Surface((C.GRID_W, C.GRID_H), pygame.SRCALPHA)
+            mask.fill((255, 255, 255, 0))
+            for cell in cells:
+                mask.set_at(cell, (255, 255, 255, 255))
+            # Blend the slopes while keeping obstacles on the grid.
+            slopes = pygame.transform.smoothscale(mask, self.size)
+            rock = self._shaded_rock(cells).convert_alpha()
+            rock.blit(slopes, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+            terrain.blit(rock, (0, 0))
+
+        self._key, self._cached = key, terrain
+        return terrain
+
+    def _shaded_rock(self, cells):
+        # Give connected mountains a ridge based on their outer edge.
+        depth = {
+            cell: 1
+            for cell in cells
+            if any(neighbor not in cells for neighbor in _adjacent(*cell))
+        }
+        queue = deque(depth)
+        while queue:
+            cell = queue.popleft()
+            for neighbor in _adjacent(*cell):
+                if neighbor in cells and neighbor not in depth:
+                    depth[neighbor] = depth[cell] + 1
+                    queue.append(neighbor)
+
+        shade = pygame.Surface((C.GRID_W, C.GRID_H))
+        shade.fill((188, 188, 188))
+        for (x, y), level in depth.items():
+            gradient = depth.get((x + 1, y + 1), 0) - depth.get(
+                (x - 1, y - 1), 0
+            )
+            light = max(123, min(255, 205 + level * 9 + gradient * 14))
+            shade.set_at((x, y), (light, light, light))
+        rock = self.rock.copy()
+        rock.blit(
+            pygame.transform.smoothscale(shade, self.size),
+            (0, 0),
+            special_flags=pygame.BLEND_RGB_MULT,
+        )
+        return rock
+
+
+def _rotor_frame(phase, active):
+    """Draw a drone facing east with individually animated rotors."""
+    surface = pygame.Surface((76, 76), pygame.SRCALPHA)
+    rotors = ((17, 17), (59, 17), (17, 59), (59, 59))
+    shell = (229, 241, 235) if active else (146, 150, 145)
+    arms = (172, 187, 180) if active else (102, 105, 103)
+    blade = (225, 236, 231, 218) if active else (156, 161, 156, 235)
+    for x, y in rotors:
+        pygame.draw.line(surface, (14, 22, 24), (38, 38), (x, y), 9)
+        pygame.draw.line(surface, arms, (38, 38), (x, y), 5)
+    for index, (x, y) in enumerate(rotors):
+        pygame.draw.circle(surface, (16, 28, 29, 200), (x, y), 13)
+        pygame.draw.circle(surface, (146, 174, 167, 224), (x, y), 12, 2)
+        angle = (phase + index * 0.6) * (-1 if index % 2 else 1)
+        dx, dy = math.cos(angle) * 10, math.sin(angle) * 10
+        pygame.draw.line(surface, blade, (x - dx, y - dy), (x + dx, y + dy), 4)
+        pygame.draw.circle(surface, (43, 56, 54), (x, y), 4)
+    pygame.draw.ellipse(surface, (17, 24, 24), (22, 26, 35, 25))
+    pygame.draw.ellipse(surface, shell, (24, 28, 30, 20))
+    pygame.draw.ellipse(surface, (125, 151, 147), (30, 30, 11, 16))
+    pygame.draw.circle(surface, AMBER if active else DANGER, (49, 38), 4)
+    return pygame.transform.smoothscale(surface, (34, 34))
+
+
+class MapRenderer:
+    def __init__(self, fonts, layout):
+        self.fonts = fonts
+        self.terrain = Terrain()
+        self.layout = None
+        self.rotors = [_rotor_frame(i * math.pi / 12, True) for i in range(12)]
+        self.still = _rotor_frame(0, False)
+        self.reflow(layout)
+
+    def reflow(self, layout):
+        size = layout.map.size
+        if self.layout is None or size != self.layout.map.size:
+            self.surface = pygame.Surface(size).convert()
+            self.layer = pygame.Surface(size, pygame.SRCALPHA)
+            self.terrain.resize(size)
+        self.layout = layout
+
+    def draw(
+        self,
+        screen,
+        world,
+        drones,
+        params,
+        selected=None,
+        view=None,
+        layers=None,
+        edit_cell=None,
+    ):
+        layers = layers or {}
+        canvas = self.surface
+        canvas.blit(
+            self.terrain.draw(
+                world.mountain_cells, world.params["seed_mountains"]
+            ),
+            (0, 0),
+        )
+
+        if view is None:
+            visible = drones
+            self._coverage(world)
+        else:
+            visible = [
+                d
+                for d in drones
+                if d.alive
+                and (
+                    d is view
+                    or connected(d, view, world, params["comm_radius"])
+                )
+            ]
+            self._local_coverage(view, world, params["strategy"])
+
+        if layers.get("grid"):
+            self._grid()
+        if layers.get("sectors") and params["strategy"] == "zones":
+            self._sector(view or selected, drones)
+        if layers.get("links") and params["strategy"] == "zones":
+            self._links(visible, world, params["comm_radius"])
+        if layers.get("sensor") and selected in visible and selected.alive:
+            center = self.layout.world_to_map(selected.x, selected.y)
+            radius = self.layout.world_to_map(params["sensor"], 0)[0]
+            pygame.draw.circle(canvas, ACCENT, center, radius, width=1)
+
+        self._targets(world, view)
+        self._drones(visible, world.sim_time, view or selected)
+
+        if edit_cell is not None:
+            pygame.draw.rect(
+                canvas,
+                (241, 247, 229),
+                self.layout.cell_rect(*edit_cell),
+                width=2,
+            )
+        screen.blit(canvas, self.layout.map)
+        pygame.draw.rect(screen, BORDER, self.layout.map, width=1)
+
+    def _coverage(self, world):
+        self.layer.fill((0, 0, 0, 0))
+        for cy, row in enumerate(world.covered):
+            for cx, surveyed in enumerate(row):
+                if surveyed:
+                    self.layer.fill(
+                        (54, 209, 177, 60), self.layout.cell_rect(cx, cy)
+                    )
+        for cx, cy in world.seen_mountains:
+            self.layer.fill((255, 216, 158, 36), self.layout.cell_rect(cx, cy))
+        self.surface.blit(self.layer, (0, 0))
+
+    def _local_coverage(self, drone, world, strategy):
+        if strategy == "random":
+            cells = drone.visible_cells(world)
+        else:
+            cells = (
+                (cx, cy)
+                for cy, row in enumerate(drone.map)
+                for cx, known in enumerate(row)
+                if known
+            )
+        self.layer.fill((12, 26, 29, 255))
+        for cx, cy in cells:
+            color = (
+                (255, 230, 173, 18)
+                if world.mountains[cy][cx]
+                else (54, 209, 177, 60)
+            )
+            self.layer.fill(color, self.layout.cell_rect(cx, cy))
+        self.surface.blit(self.layer, (0, 0))
+
+    def _grid(self):
+        self.layer.fill((0, 0, 0, 0))
+        map_width, map_height = self.layout.map.size
+        for col in range(1, C.GRID_W):
+            x, _ = self.layout.world_to_map(col * C.CELL_SIZE, 0)
+            pygame.draw.line(
+                self.layer, (220, 238, 223, 64), (x, 0), (x, map_height)
+            )
+        for row in range(1, C.GRID_H):
+            _, y = self.layout.world_to_map(0, row * C.CELL_SIZE)
+            pygame.draw.line(
+                self.layer, (220, 238, 223, 64), (0, y), (map_width, y)
+            )
+        self.surface.blit(self.layer, (0, 0))
+
+    def _sector(self, selected, drones):
+        self.layer.fill((0, 0, 0, 0))
+        center = pygame.Vector2(
+            self.layout.map.width / 2, self.layout.map.height / 2
+        )
+        color = (164, 224, 249, 208 if selected else 90)
+        diagonal = math.ceil(math.hypot(*self.layout.map.size))
+        for drone in [selected] if selected else drones:
+            # Every sector has a common edge with the next one.
+            offsets = (-0.5, 0.5) if selected else (-0.5,)
+            for offset in offsets:
+                angle = drone.sector_angle + offset * drone.sector_span
+                direction = pygame.Vector2(math.cos(angle), math.sin(angle))
+                for distance in range(0, diagonal, 17):
+                    start = center + direction * distance
+                    pygame.draw.line(
+                        self.layer, color, start, start + direction * 9, 1
+                    )
+        self.surface.blit(self.layer, (0, 0))
+
+    def _links(self, visible, world, radius):
+        active = [d for d in visible if d.alive]
+        self.layer.fill((0, 0, 0, 0))
+        for next_index, a in enumerate(active, start=1):
+            for b in active[next_index:]:
+                if connected(a, b, world, radius):
+                    pygame.draw.aaline(
+                        self.layer,
+                        (106, 239, 212, 170),
+                        self.layout.world_to_map(a.x, a.y),
+                        self.layout.world_to_map(b.x, b.y),
+                    )
+        self.surface.blit(self.layer, (0, 0))
+
+    def _targets(self, world, view):
+        if view is None:
+            targets = ((t["x"], t["y"], t["found"]) for t in world.targets)
+        else:
+            targets = (
+                (x, y, world.targets[index]["found"])
+                for index, (x, y) in view.known_targets.items()
+            )
+        for x, y, found in targets:
+            px, py = self.layout.world_to_map(x, y)
+            color = ACCENT if found else AMBER
+            points = (
+                (px, py - 9),
+                (px + 8, py - 1),
+                (px, py + 7),
+                (px - 8, py - 1),
+            )
+            pygame.draw.polygon(self.surface, CANVAS, points)
+            pygame.draw.polygon(self.surface, color, points, width=2)
+            pygame.draw.circle(self.surface, color, (px, py - 1), 2)
+
+    def _drones(self, drones, seconds, selected):
+        label_rects = []
+        order = sorted(drones, key=lambda d: (d is selected, d.alive))
+        # The simulation starts every drone in the same position.
+        stacks = {self.layout.world_to_map(d.x, d.y): d for d in order}
+        for position, drone in stacks.items():
+            if drone is selected:
+                pygame.draw.circle(self.surface, ACCENT, position, 19, width=2)
+            frame = self.rotors[
+                (int(seconds * 44) + 3 * drone.id) % len(self.rotors)
+            ]
+            sprite = pygame.transform.rotozoom(
+                frame if drone.alive else self.still,
+                -math.degrees(drone.angle),
+                1,
+            )
+            self.surface.blit(sprite, sprite.get_rect(center=position))
+            if not drone.alive:
+                pygame.draw.circle(self.surface, (49, 30, 30), position, 7)
+                x, y = position
+                pygame.draw.line(
+                    self.surface, DANGER, (x - 3, y - 3), (x + 3, y + 3), 2
+                )
+                pygame.draw.line(
+                    self.surface, DANGER, (x - 3, y + 3), (x + 3, y - 3), 2
+                )
+
+        # At launch, overlapping labels give priority to the selection.
+        for drone in reversed(order):
+            x, y = self.layout.world_to_map(drone.x, drone.y)
+            tag = pygame.Rect(x - 19, y + 18, 39, 18).clamp(
+                self.surface.get_rect()
+            )
+            if tag.collidelist(label_rects) < 0:
+                label_rects.append(tag)
+                pygame.draw.rect(self.surface, CANVAS, tag, border_radius=5)
+                color = TEXT if drone.alive else DANGER
+                label(
+                    self.surface,
+                    self.fonts.mono,
+                    drone_name(drone),
+                    tag.center,
+                    color,
+                    "center",
+                )

@@ -1,12 +1,27 @@
+"""Interactive Pygame entry point for the drone swarm simulator."""
+
 import math
 import random
+from collections import deque
+
 import pygame
+
 import config as C
-from world import World
 from drone import Drone
+from render import (
+    ACCENT,
+    AMBER,
+    CANVAS,
+    DANGER,
+    Fonts,
+    MapRenderer,
+    Window,
+    connected,
+    drone_name,
+)
 from strategies import STRATEGIES
-from render import make_window, draw_world, draw_right_panel
-from ui import LeftPanel
+from ui import FINISH_MESSAGES, MissionUI
+from world import World
 
 
 def _parse_seed(s):
@@ -21,18 +36,26 @@ def _parse_seed(s):
 def build_scene(applied_params, mountains=None, targets=None):
     Drone._next_id = 0
     seed_val = _parse_seed(applied_params["seed_targets"])
-    world = World(seed=seed_val, params=dict(applied_params),
-                  mountain_seed=_parse_seed(applied_params["seed_mountains"]))
+    world = World(
+        seed=seed_val,
+        params=dict(applied_params),
+        mountain_seed=_parse_seed(applied_params["seed_mountains"]),
+    )
     rng = random.Random(seed_val)
     n = applied_params["n_drones"]
     drones = []
     for i in range(n):
         sector_angle = (2 * math.pi * i / n) - math.pi / 2
         sector_span = 2 * math.pi / n
-        drones.append(Drone(C.WORLD_W / 2, C.WORLD_H / 2,
-                            random.Random(rng.random()),
-                            sector_angle=sector_angle,
-                            sector_span=sector_span))
+        drones.append(
+            Drone(
+                C.WORLD_W / 2,
+                C.WORLD_H / 2,
+                random.Random(rng.random()),
+                sector_angle=sector_angle,
+                sector_span=sector_span,
+            )
+        )
     if mountains is None:
         world.generate_mountains(applied_params["mountain_pct"])
     else:
@@ -45,9 +68,11 @@ def build_scene(applied_params, mountains=None, targets=None):
 
 
 def _scene_params(applied, seeds, keep_map=False, keep_targets=False):
-    """Параметры сцены с конкретными сидами. Пустой сид заменяется случайным
-    числом; оно запоминается в seeds, чтобы R мог восстановить ту же карту."""
-    for key, keep in (("seed_mountains", keep_map), ("seed_targets", keep_targets)):
+    """Запоминает сиды для восстановления карты клавишей R."""
+    for key, keep in (
+        ("seed_mountains", keep_map),
+        ("seed_targets", keep_targets),
+    ):
         if applied[key]:
             seeds[key] = applied[key]
         elif not (keep and key in seeds):
@@ -55,187 +80,248 @@ def _scene_params(applied, seeds, keep_map=False, keep_targets=False):
     return {**applied, **seeds}
 
 
-def _click_drone(pos, drones):
-    ox, oy = C.LEFT_W, 0
-    mx, my = pos
-    for d in drones:
-        if not d.alive:
-            continue
-        px = ox + int(d.x * C.WINDOW_SCALE)
-        py = oy + int(d.y * C.WINDOW_SCALE)
-        if math.hypot(mx - px, my - py) <= 12:
-            return d
-    return None
-
-
-def _in_world_area(pos):
-    ox, oy = C.LEFT_W, 0
-    ww = int(C.WORLD_W * C.WINDOW_SCALE)
-    wh = int(C.WORLD_H * C.WINDOW_SCALE)
-    return ox <= pos[0] <= ox + ww and oy <= pos[1] <= oy + wh
-
-
-def _cell_at(world, pos):
-    return world.cell_of((pos[0] - C.LEFT_W) / C.WINDOW_SCALE,
-                         pos[1] / C.WINDOW_SCALE)
-
-
 def _snapshot(world):
-    """Текущая карта и цели, чтобы пережить «Старт» и «Перезапуск»."""
+    """Сохраняет ручную правку карты и объектов между прогонами."""
     return set(world.mountain_cells), [(t["x"], t["y"]) for t in world.targets]
 
 
-def main():
-    screen, font, font_small = make_window()
-    pygame.display.set_caption("Drone Swarm — test 3.0")
-    clock = pygame.time.Clock()
+def _exchange_maps(world, drones, radius):
+    links = set()
+    active = [d for d in drones if d.alive]
+    for next_index, a in enumerate(active, start=1):
+        for b in active[next_index:]:
+            if connected(a, b, world, radius):
+                a.merge_map(b.map)
+                b.merge_map(a.map)
+                a.merge_mountains(b.mtn_cells)
+                b.merge_mountains(a.mtn_cells)
+                a.merge_targets(b.known_targets)
+                b.merge_targets(a.known_targets)
+                links.add((a.id, b.id))
+    return links
 
-    left = LeftPanel(screen, font, font_small, C.DEFAULTS)
+
+def _step_mission(world, drones, params, comm_timer, links, journal):
+    """Advance the simulation and log events for the interface."""
+    if not journal:
+        journal.append((world.sim_time, "Миссия началась", ACCENT))
+
+    world.sim_time += C.DT
+    now = world.sim_time
+    if now > params["quarantine"]:
+        for drone in drones:
+            if (
+                drone.alive
+                and world.rng_fail.random() < params["p_fail"] * C.DT
+            ):
+                drone.alive = False
+                journal.append(
+                    (now, f"{drone_name(drone)} вышел из строя", DANGER)
+                )
+    for drone in drones:
+        if drone.alive:
+            STRATEGIES[params["strategy"]](
+                drone, world, drones, C.DT, use_boids=params["use_boids"]
+            )
+            drone.sense(world)
+
+    comm_timer += C.DT
+    if params["strategy"] == "zones" and comm_timer >= params["comm_interval"]:
+        comm_timer = 0.0
+        current = _exchange_maps(world, drones, params["comm_radius"])
+        if links is not None:
+            lost, added = links - current, current - links
+            if lost:
+                journal.append(
+                    (now, f"Связь пропала · пар: {len(lost)}", AMBER)
+                )
+            if added:
+                journal.append(
+                    (now, f"Появилась связь · пар: {len(added)}", ACCENT)
+                )
+        links = current
+
+    found_before = [target["found"] for target in world.targets]
+    world.check_targets(drones)
+    for index, target in enumerate(world.targets):
+        if target["found"] and not found_before[index]:
+            journal.append((now, f"Обнаружен объект {index + 1}", ACCENT))
+    if not world.any_alive(drones):
+        world.finished = True
+        world.finish_reason = "all_dead"
+    if world.finished:
+        color = DANGER if world.finish_reason == "all_dead" else ACCENT
+        journal.append((now, FINISH_MESSAGES[world.finish_reason], color))
+    return comm_timer, links
+
+
+def main():
+    window = Window()
+    fonts = Fonts()
+    clock = pygame.time.Clock()
+    renderer = MapRenderer(fonts, window.layout)
+    ui = MissionUI(window.canvas, fonts, C.DEFAULTS, window.layout)
+    journal = deque(maxlen=120)
     seeds = {}
-    world, drones = build_scene(_scene_params(left.applied, seeds))
+    world, drones = build_scene(_scene_params(ui.applied, seeds))
     paused = True
     comm_timer = 0.0
+    links = None
     running = True
-    drone_view = None
+    selected = view = None
     time_acc = 0.0
-    custom_map = None   # клетки гор после ручной правки
-    custom_targets = None
-    paint = None        # при зажатой кнопке: True — ставить, False — стирать
+    custom_map = custom_targets = None
+    paint = None
 
     while running:
-        for e in pygame.event.get():
-            if e.type == pygame.QUIT:
+        events = pygame.event.get()
+        if window.refresh():
+            renderer.reflow(window.layout)
+            ui.reflow(window.canvas, window.layout)
+        ui.mouse = window.position(pygame.mouse.get_pos())
+        for event in events:
+            if event.type == pygame.QUIT or (
+                event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE
+            ):
                 running = False
                 break
-            if e.type == pygame.KEYDOWN and e.key == pygame.K_ESCAPE:
-                running = False
-                break
-            stopped = paused or world.finished
-            if e.type == pygame.MOUSEBUTTONUP and e.button == 1:
-                paint = None
-            # клик по миру — вид от дрона или редактор карты
-            if e.type == pygame.MOUSEBUTTONDOWN and e.button == 1 \
-                    and _in_world_area(e.pos) and stopped:
-                d = None if world.finished else _click_drone(e.pos, drones)
-                if d is not None or drone_view is not None:
-                    drone_view = d
-                else:
-                    cx, cy = _cell_at(world, e.pos)
-                    paint = (cx, cy) not in world.mountain_cells
-                    if world.set_cell(cx, cy, paint, drones):
-                        custom_map, custom_targets = _snapshot(world)
-                continue
-            # правая кнопка — поставить или убрать цель
-            if e.type == pygame.MOUSEBUTTONDOWN and e.button == 3 \
-                    and _in_world_area(e.pos) and stopped and drone_view is None:
-                x = (e.pos[0] - C.LEFT_W) / C.WINDOW_SCALE
-                y = e.pos[1] / C.WINDOW_SCALE
-                if world.toggle_target(x, y, drones):
-                    custom_map, custom_targets = _snapshot(world)
-                continue
-            if e.type == pygame.MOUSEMOTION and paint is not None:
-                if stopped and e.buttons[0] and _in_world_area(e.pos):
-                    if world.set_cell(*_cell_at(world, e.pos), paint, drones):
-                        custom_map, custom_targets = _snapshot(world)
-            # R — отменить правки и построить карту заново
-            if e.type == pygame.KEYDOWN and e.scancode == pygame.KSCAN_R and stopped:
-                custom_map = custom_targets = None
-                world, drones = build_scene(
-                    _scene_params(left.applied, seeds, True, True))
-                paused, comm_timer, drone_view = True, 0.0, None
-                continue
-            action = left.handle_event(e, paused, world.finished)
-            if action == "pause":
-                if not world.finished:
-                    paused = not paused
-            elif action == "apply":
-                if paused or world.finished:
-                    old = left.applied
-                    new_applied = left.apply()
-                    # новые настройки гор заменяют ручные правки
-                    if any(old[k] != new_applied[k]
-                           for k in ("mountain_pct", "seed_mountains")):
-                        custom_map = None
-                    if any(old[k] != new_applied[k]
-                           for k in ("n_targets", "seed_targets")):
-                        custom_targets = None
-                    world, drones = build_scene(
-                        _scene_params(new_applied, seeds, custom_map is not None,
-                                      custom_targets is not None),
-                        custom_map, custom_targets)
-                    paused = False
-                    comm_timer = 0.0
-                    drone_view = None
-            elif action == "restart":
-                left.restore_applied()
-                world, drones = build_scene(
-                    _scene_params(left.applied, seeds, custom_map is not None,
-                                  custom_targets is not None),
-                    custom_map, custom_targets)
-                paused = False
-                comm_timer = 0.0
-                drone_view = None
+            if hasattr(event, "pos"):
+                event.pos = window.position(event.pos)
+                ui.mouse = event.pos
 
-        # сброс drone view, если дрон умер / завершено
-        if drone_view is not None:
-            if (not drone_view.alive) or world.finished:
-                drone_view = None
+            stopped = paused or world.finished
+            action = ui.handle_event(
+                event, paused, world, drones, selected, journal
+            )
+            if event.type == pygame.KEYDOWN:
+                if getattr(event, "scancode", 0) == pygame.KSCAN_R and stopped:
+                    action = "reset_map", None
+                elif event.key == pygame.K_F11:
+                    action = "fullscreen", None
+
+            if action is not None:
+                name, drone = action
+                if name == "fullscreen":
+                    window.toggle_fullscreen()
+                    renderer.reflow(window.layout)
+                    ui.reflow(window.canvas, window.layout)
+                    ui.fullscreen = window.fullscreen
+                    ui.mouse = window.position(pygame.mouse.get_pos())
+                elif name == "pause" and not world.finished:
+                    paused = not paused
+                elif name in ("select", "view"):
+                    selected = drone
+                    if name == "view":
+                        view = None if view is selected else selected
+                    elif view is not None:
+                        view = selected if selected.alive else None
+                elif name in ("apply", "restart", "reset_map"):
+                    if name == "apply":
+                        old = ui.applied
+                        applied = ui.apply()
+                        if any(
+                            old[k] != applied[k]
+                            for k in ("mountain_pct", "seed_mountains")
+                        ):
+                            custom_map = None
+                        if any(
+                            old[k] != applied[k]
+                            for k in ("n_targets", "seed_targets")
+                        ):
+                            custom_targets = None
+                    elif name == "restart":
+                        ui.restore_applied()
+                    else:
+                        custom_map = custom_targets = None
+                    reset = name == "reset_map"
+                    params = _scene_params(
+                        ui.applied,
+                        seeds,
+                        reset or custom_map is not None,
+                        reset or custom_targets is not None,
+                    )
+                    world, drones = build_scene(
+                        params, custom_map, custom_targets
+                    )
+                    paused, comm_timer, links = reset, 0.0, None
+                    selected = view = paint = None
+                    journal.clear()
+                    ui.reset_journal()
+                continue
+
+            if event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+                paint = None
+            layout = window.layout
+            if (
+                event.type == pygame.MOUSEBUTTONDOWN
+                and layout.map.collidepoint(event.pos)
+            ):
+                x, y = layout.screen_to_world(event.pos)
+                if event.button == 1:
+                    clicked = (
+                        None
+                        if world.finished
+                        else layout.drone_at(event.pos, drones, selected)
+                    )
+                    if clicked is not None:
+                        selected = clicked
+                        if stopped or view is not None:
+                            view = clicked
+                    elif stopped and view is not None:
+                        view = None
+                    elif stopped:
+                        cx, cy = world.cell_of(x, y)
+                        paint = (cx, cy) not in world.mountain_cells
+                        if world.set_cell(cx, cy, paint, drones):
+                            custom_map, custom_targets = _snapshot(world)
+                elif event.button == 3 and stopped and view is None:
+                    if world.toggle_target(x, y, drones):
+                        custom_map, custom_targets = _snapshot(world)
+            if (
+                event.type == pygame.MOUSEMOTION
+                and paint is not None
+                and stopped
+                and event.buttons[0]
+                and layout.map.collidepoint(event.pos)
+            ):
+                cell = world.cell_of(*layout.screen_to_world(event.pos))
+                if world.set_cell(*cell, paint, drones):
+                    custom_map, custom_targets = _snapshot(world)
+
+        if not running:
+            break
 
         if not paused and not world.finished:
-            p = left.applied
-            # шаг DT не меняется: ускорение = больше шагов за кадр
-            time_acc += left.time_scale
+            time_acc += ui.time_scale
             while time_acc >= 1.0 and not world.finished:
                 time_acc -= 1.0
-                world.sim_time += C.DT
-                if world.sim_time > p["quarantine"]:
-                    for d in drones:
-                        if d.alive and world.rng_fail.random() < p["p_fail"] * C.DT:
-                            d.alive = False
-                for d in drones:
-                    if not d.alive:
-                        continue
-                    STRATEGIES[p["strategy"]](d, world, drones, C.DT,
-                                              use_boids=p["use_boids"])
-                    d.sense(world)
-                comm_timer += C.DT
-                if p["strategy"] == "zones" and comm_timer >= p["comm_interval"]:
-                    comm_timer = 0.0
-                    alive = [d for d in drones if d.alive]
-                    for i in range(len(alive)):
-                        for j in range(i + 1, len(alive)):
-                            a, b = alive[i], alive[j]
-                            # горы перекрывают связь
-                            if math.hypot(a.x - b.x, a.y - b.y) <= p["comm_radius"] \
-                                    and world.los(a.x, a.y, b.x, b.y):
-                                a.merge_map(b.map)
-                                b.merge_map(a.map)
-                                a.merge_mountains(b.mtn_cells)
-                                b.merge_mountains(a.mtn_cells)
-                                a.merge_targets(b.known_targets)
-                                b.merge_targets(a.known_targets)
-                world.check_targets(drones)
-                if not world.any_alive(drones):
-                    world.finished = True
-                    world.finish_reason = "all_dead"
+                comm_timer, links = _step_mission(
+                    world, drones, ui.applied, comm_timer, links, journal
+                )
 
-        screen.fill((220, 220, 220))
-        left.draw(paused, world.finished)
-        draw_world(screen, world, drones, left.applied, drone_view)
-        # рамка клетки под мышью в редакторе
-        mouse = pygame.mouse.get_pos()
-        if (paused or world.finished) and drone_view is None and _in_world_area(mouse):
-            cx, cy = _cell_at(world, mouse)
-            side = int(C.CELL_SIZE * C.WINDOW_SCALE)
-            pygame.draw.rect(screen, (255, 255, 255),
-                             (C.LEFT_W + cx * side, cy * side, side, side), 2)
-        draw_right_panel(screen, font, font_small, world, drones,
-                         {**left.applied, "time_scale": left.time_scale},
-                         paused, drone_view)
-        if paused and not world.finished:
-            surf = font.render("ПАУЗА (Space)", True, (200, 30, 30))
-            screen.blit(surf, (C.LEFT_W + 10, 10))
-        pygame.display.flip()
+        if view is not None and (not view.alive or world.finished):
+            view = None
+        layout = window.layout
+        edit_cell = None
+        if (
+            (paused or world.finished)
+            and view is None
+            and layout.map.collidepoint(ui.mouse)
+        ):
+            edit_cell = world.cell_of(*layout.screen_to_world(ui.mouse))
+        window.canvas.fill(CANVAS)
+        renderer.draw(
+            window.canvas,
+            world,
+            drones,
+            ui.applied,
+            selected,
+            view,
+            ui.layers,
+            edit_cell,
+        )
+        ui.draw(world, drones, paused, selected, view, journal)
+        window.present()
         clock.tick(C.FPS)
 
     pygame.quit()

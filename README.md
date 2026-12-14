@@ -75,13 +75,13 @@ python src/main.py
 ## Запуск экспериментов
 
 ```bash
-python experiments/run_experiments.py (пример)
+python experiments/run_experiments.py
 ```
 
 Эксперименты сравнивают все стратегии по не менее чем трём метрикам при трёх и более значениях числа дронов, каждая конфигурация запускается не менее 10 раз с разными значениями сидов генераторации. Исходные данные сохраняются в `results/` в формате CSV, каждый график из пояснительной записки строится скриптом из `experiments/`:
 
 ```bash
-python experiments/plot_results.py (пример)   
+python experiments/make_plots.py   
 ```
 
 ## Тесты
@@ -130,7 +130,7 @@ pytest tests/
 
 ## Лицензия
 
-Проект распространяется по лицензии **MIT**. 
+Проект распространяется по лицензии [**MIT**](https://opensource.org/license/mit). 
 
 ```text
 MIT License
@@ -156,4 +156,4 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Используемые сторонние компоненты: Python (PSF License), Pygame (LGPL 2.1).
+Используемые сторонние компоненты: Python ([PSF License](https://docs.python.org/ru/3.13/license.html#history-and-license)), Pygame ([GNU LGPL 2.1](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html)), Matplotlib ([PSF-based License](https://matplotlib.org/stable/project/license.html)).

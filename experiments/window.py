@@ -7,7 +7,7 @@ from tkinter import ttk, filedialog, messagebox
 
 from src.config import EXPERIMENT_PARAMS, LIMITS, DEFAULTS, STRATEGY_ORDER
 from experiments.runner import build_matrix, run_batch, make_summary
-from experiments.make_plots import plot_metrics, plot_lag
+from experiments.make_plots import plot_metrics, plot_lag, plot_resilience
 
 RESULTS_DIR = "results"
 SPEC_STEPS = {
@@ -43,6 +43,7 @@ def _values_from_range(lo, hi, step):
 class ExperimentApp:
     def __init__(self, root):
         self.root = root
+        self.current_out_dir = RESULTS_DIR
         self.root.title("Drone Swarm — эксперименты")
         self.state = "menu"
         self.worker = None
@@ -274,9 +275,22 @@ class ExperimentApp:
             "spec_values": spec_values,  # Остальные спецпараметры
         }
         matrix = build_matrix(opts)
+        if not matrix:
+            messagebox.showwarning("Пустая матрица", "0 комбинаций.")
+            return
 
-        raw_path = os.path.abspath(os.path.join(RESULTS_DIR, "raw.csv"))
-        if os.path.exists(raw_path): os.remove(raw_path)
+        out_dir = filedialog.askdirectory(
+            initialdir=os.path.abspath(RESULTS_DIR),
+            title="Куда сохранять CSV и графики?"
+        )
+        if not out_dir:
+            return
+        os.makedirs(out_dir, exist_ok=True)
+        self.current_out_dir = out_dir
+
+        raw_path = os.path.join(out_dir, "raw.csv")
+        if os.path.exists(raw_path):
+            os.remove(raw_path)
 
         self._start_run(matrix, raw_path, is_scale=False)
 
@@ -313,7 +327,8 @@ class ExperimentApp:
         for n in nd_vals:
             params = dict(DEFAULTS)
             params.update(strategy="random", use_boids=False, n_drones=n, n_targets=15,
-                          seed_targets="0", seed_mountains="0", mountain_pct=0)
+                          seed_targets="0", seed_mountains="0", mountain_pct=0,
+                          p_fail=0.0, quarantine=0.0)
             matrix.append(params)
 
         raw_path = os.path.abspath(os.path.join(RESULTS_DIR, "raw_lag.csv"))
@@ -379,9 +394,11 @@ class ExperimentApp:
                 if is_scale:
                     plot_lag(self.current_raw_path, self.lag_out_path.get())
                 else:
-                    summary_path = os.path.abspath(os.path.join(RESULTS_DIR, "summary.csv"))
+                    out_dir = getattr(self, "current_out_dir", RESULTS_DIR)
+                    summary_path = os.path.join(out_dir, "summary.csv")
                     make_summary(self.current_raw_path, summary_path)
-                    plot_metrics(summary_path, RESULTS_DIR)
+                    plot_metrics(summary_path, out_dir)
+                    plot_resilience(summary_path, out_dir)
             except Exception as ex:
                 self.progress_error = str(ex)
 

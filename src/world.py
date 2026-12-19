@@ -6,13 +6,6 @@ _DIRS = ((1, 0), (-1, 0), (0, 1), (0, -1))
 
 
 def ray_blocked(grid, x0, y0, x1, y1, ignore_end=False):
-    """Есть ли на отрезке (x0,y0)-(x1,y1) клетка-гора (grid[cy][cx] == True).
-
-    Обход клеток по алгоритму Амануатидеса-Ву. Начальная клетка не проверяется
-    (дрон всегда стоит в свободной клетке). Конечная клетка проверяется, если
-    ignore_end=False; при ignore_end=True она игнорируется — так видна «передняя
-    грань» горы, но не то, что за ней.
-    """
     cs = C.CELL_SIZE
     cx = min(C.GRID_W - 1, max(0, int(x0 / cs)))
     cy = min(C.GRID_H - 1, max(0, int(y0 / cs)))
@@ -60,6 +53,7 @@ class World:
         self.params = params or dict(C.DEFAULTS)
         self.rng_scene = random.Random(seed)
         self.rng_fail = random.Random(seed)
+        self.total_distance = 0.0
         # у гор свой сид, независимый от сида целей
         self.rng_mountains = random.Random(None if mountain_seed is None
                                            else f"mountains-{mountain_seed}")
@@ -72,6 +66,7 @@ class World:
         self.sim_time = 0.0
         self.finished = False
         self.finish_reason = None
+
 
     # ---------------- геометрия ----------------
     def cell_of(self, x, y):
@@ -155,8 +150,14 @@ class World:
                     d.known_targets = {k - (k > i): v
                                        for k, v in d.known_targets.items() if k != i}
                 return True
-        if not self._exposed(*self.cell_of(x, y)):
-            return False          # в глубине горы цель не найти
+        cx, cy = self.cell_of(x, y)
+        if not self._exposed(cx, cy):
+            return False  # в глубине горы цель не найти
+        if self.covered[cy][cx]:
+            return False  # клетка уже исследована — цель туда не ставим
+        for t in self.targets:
+            if self.cell_of(t["x"], t["y"]) == (cx, cy):
+                return False  # в этой клетке уже есть цель
         self.targets.append({"x": x, "y": y, "found": False})
         return True
 

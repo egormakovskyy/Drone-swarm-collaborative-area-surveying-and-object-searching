@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 METRICS = [
     ("sim_time_mean", "sim_time_std", "fig_sim_time.png", "Время симуляции (с)"),
     ("coverage_pct_mean", "coverage_pct_std", "fig_coverage.png", "Покрытие территории (%)"),
-    ("alive_frac_mean", "alive_frac_std", "fig_alive.png", "Доля выживших дронов"),
+    ("total_distance_mean", "total_distance_std", "fig_distance.png", "Суммарный путь (ед.)"),
 ]
 
 
@@ -25,38 +25,60 @@ def _label(strat, boids):
     return f"{strat}{b}"
 
 
-def plot_metrics(summary_path, out_dir):
+def plot_metrics(summary_path, out_dir, mountain_pct=None):
     rows = load_summary(summary_path)
     if not rows:
         return
     os.makedirs(out_dir, exist_ok=True)
 
-    by_series = {}
+    # фильтр по mountain_pct
+    if mountain_pct is None:
+        mountain_pct = float(rows[0].get("mountain_pct", 0) or 0)
+    rows = [r for r in rows
+            if abs(float(r.get("mountain_pct", 0) or 0) - mountain_pct) < 1e-9]
+    if not rows:
+        return
+
+    # группируем по (strategy, boids, n_drones) и усредняем по n_targets
+    groups = {}
     for r in rows:
-        key = (r["strategy"], r["use_boids"])
-        by_series.setdefault(key, {})[int(r["n_drones"])] = r
-    n_vals = sorted({int(r["n_drones"]) for r in rows})
+        key = (r["strategy"], r["use_boids"], int(r["n_drones"]))
+        groups.setdefault(key, []).append(r)
+
+    # for каждой (strategy, boids) -> {n: mean_row}
+    by_series = {}
+    for (strat, boids, n), items in groups.items():
+        agg = {}
+        for mean_col, std_col, _, _ in METRICS:
+            ms = []
+            ss = []
+            for it in items:
+                try:
+                    ms.append(float(it[mean_col]))
+                    ss.append(float(it.get(std_col, 0.0)))
+                except (ValueError, KeyError):
+                    pass
+            if ms:
+                # среднее по n_targets; std берём квадратичное среднее для оценки
+                agg[mean_col] = sum(ms) / len(ms)
+                agg[std_col] = (sum(s * s for s in ss) / len(ss)) ** 0.5
+        by_series.setdefault((strat, boids), {})[n] = agg
+
+    n_vals = sorted({n for by_n in by_series.values() for n in by_n})
 
     for mean_col, std_col, fname, title in METRICS:
         fig, ax = plt.subplots(figsize=(7, 5))
         for (strat, boids), by_n in sorted(by_series.items()):
-            xs, ys, es = [], [], []
+            xs, ys = [], []
             for n in n_vals:
-                if n in by_n:
-                    row = by_n[n]
-                    try:
-                        m = float(row[mean_col])
-                        s = float(row.get(std_col, 0.0))
-                    except (ValueError, KeyError):
-                        continue
-                    xs.append(n);
-                    ys.append(m);
-                    es.append(s)
+                if n in by_n and mean_col in by_n[n]:
+                    xs.append(n)
+                    ys.append(by_n[n][mean_col])
             if xs:
-                ax.errorbar(xs, ys, yerr=es, marker="o", capsize=3, label=_label(strat, boids))
+                ax.plot(xs, ys, marker="o", label=_label(strat, boids))
         ax.set_xlabel("Число дронов")
         ax.set_ylabel(title)
-        ax.set_title(title)
+        ax.set_title(f"{title} (усреднено по целям)")
         ax.grid(True, alpha=0.3)
         ax.legend(fontsize=8)
         fig.tight_layout()
@@ -65,16 +87,12 @@ def plot_metrics(summary_path, out_dir):
 
 
 def plot_lag(raw_path, out_path):
-    """Строит график лага. raw_path — это сырые данные (обычно из теста лага)."""
     if not os.path.exists(raw_path):
         return
     with open(raw_path, "r", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     if not rows:
         return
-
-    # для лага достаточно одной линии (усредняем по всем стратегиям, или берем только zones)
-    # для простоты агрегируем по n_drones
     by_n = {}
     for r in rows:
         try:
@@ -89,16 +107,42 @@ def plot_lag(raw_path, out_path):
     if not by_n:
         return
 
-    xs = sorted(by_n.keys())
-    ys = [sum(by_n[n]) / len(by_n[n]) for n in xs]
+def plot_resilience(summary_path, out_dir):
+    rows = load_summary(summary_path)
+    if not rows:
+        return False
+    pcts = sorted({float(r.get("mountain_pct", 0) or 0) for r in rows})
+    if len(pcts) <= 1:
+        return False
 
-    fig, ax = plt.subplots(figsize=(7, 5))
-    ax.plot(xs, ys, marker="o", color="red")
-    ax.set_xlabel("Число дронов")
-    ax.set_ylabel("wall / sim (медленнее реального времени в X раз)")
-    ax.set_title("Лаг симуляции")
+    # группировка: (strategy, boids) -> {pct: mean(sim_time_mean по n_drones/n_targets)}
+    by_series = {}
+    for r in rows:
+        try:
+            pct = float(r.get("mountain_pct", 0) or 0)
+            v = float(r["sim_time_mean"])
+        except (ValueError, KeyError):
+            continue
+        key = (r["strategy"], r["use_boids"])
+        by_series.setdefault(key, {}).setdefault(pct, []).append(v)
+
+    fig, ax = plt.subplots(figsize=(8, 5))
+    for (strat, boids), by_pct in sorted(by_series.items()):
+        xs = sorted(by_pct.keys())
+        ys = [sum(by_pct[p]) / len(by_pct[p]) for p in xs]
+        if len(xs) >= 2 and xs[-1] != xs[0]:
+            delta = (ys[-1] - ys[0]) / (xs[-1] - xs[0])
+            label = f"{_label(strat, boids)} (Δ {delta:+.2f} с/%)"
+        else:
+            label = _label(strat, boids)
+        ax.plot(xs, ys, marker="o", label=label)
+    ax.set_xlabel("Плотность гор, %")
+    ax.set_ylabel("Среднее время симуляции (с)")
+    ax.set_title("Устойчивость к рельефу: время симуляции vs % гор")
     ax.grid(True, alpha=0.3)
+    ax.legend(fontsize=8)
     fig.tight_layout()
-    os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
-    fig.savefig(out_path, dpi=120)
+    os.makedirs(out_dir, exist_ok=True)
+    fig.savefig(os.path.join(out_dir, "fig_resilience.png"), dpi=120)
     plt.close(fig)
+    return True

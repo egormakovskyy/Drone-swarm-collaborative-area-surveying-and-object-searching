@@ -10,7 +10,8 @@ RAW_HEADER = [
     "strategy", "use_boids", "n_drones", "n_targets",
     "seed_targets", "seed_mountains", "mountain_pct",
     "speed", "sensor", "comm_radius", "comm_interval", "p_fail", "quarantine",
-    "finish_reason", "sim_time", "coverage_pct", "alive_frac", "wall_time"
+    "finish_reason", "sim_time", "coverage_pct", "alive_frac",
+    "total_distance", "distance_per_sec", "wall_time"
 ]
 
 SUMMARY_HEADER = [
@@ -19,6 +20,8 @@ SUMMARY_HEADER = [
     "sim_time_mean", "sim_time_std",
     "coverage_pct_mean", "coverage_pct_std",
     "alive_frac_mean", "alive_frac_std",
+    "total_distance_mean", "total_distance_std",
+    "distance_per_sec_mean", "distance_per_sec_std",
     "wall_time_mean", "wall_time_std"
 ]
 
@@ -137,6 +140,11 @@ def make_summary(raw_path, out_summary):
             am, ass = ms(alive_vals)
             wm, ws = ms(wall_vals)
 
+            dist_vals = [float(x["total_distance"]) for x in items]
+            dps_vals = [float(x["distance_per_sec"]) for x in items]
+            dm, ds = ms(dist_vals)
+            dpsm, dpss = ms(dps_vals)
+
             w.writerow({
                 "strategy": strat, "use_boids": boids,
                 "n_drones": n, "n_targets": t, "mountain_pct": pct,
@@ -146,4 +154,6 @@ def make_summary(raw_path, out_summary):
                 "coverage_pct_mean": cm, "coverage_pct_std": cs,
                 "alive_frac_mean": am, "alive_frac_std": ass,
                 "wall_time_mean": wm, "wall_time_std": ws,
+                "total_distance_mean": dm, "total_distance_std": ds,
+                "distance_per_sec_mean": dpsm, "distance_per_sec_std": dpss,
             })

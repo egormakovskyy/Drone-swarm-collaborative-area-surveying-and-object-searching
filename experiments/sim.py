@@ -108,4 +108,6 @@ def run_headless(params, dt=C.DT):
         "sim_time": world.sim_time,
         "coverage_pct": coverage_pct,
         "alive_frac": alive_frac,
+        "total_distance": world.total_distance,
+        "distance_per_sec": world.total_distance / world.sim_time if world.sim_time > 0 else 0.0,
     }

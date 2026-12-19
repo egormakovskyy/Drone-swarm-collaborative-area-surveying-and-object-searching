@@ -225,6 +225,7 @@ def _move(drone, world, drones, dt, bounce=True):
         else:                                   # лоб в лоб
             nx, ny = ox, oy
             if bounce: drone.angle += math.pi
+    world.total_distance += math.hypot(nx - drone.x, ny - drone.y)
     drone.x, drone.y = nx, ny
 
 

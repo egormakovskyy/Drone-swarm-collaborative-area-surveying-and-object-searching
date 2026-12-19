@@ -6,9 +6,10 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-# можно передать путь к summary.csv аргументом, по умолчанию — рядом со скриптом
+# можно передать путь к summary.csv и каталог для графиков аргументами,
+# по умолчанию — summary.csv рядом со скриптом, графики в ./graphs рядом с ним
 CSV_PATH = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "summary.csv")
-OUT_DIR = r"C:\Users\feodo\PycharmProjects\MAC\graphs"
+OUT_DIR = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(CSV_PATH), "graphs")
 
 METRICS = [
     ("sim_time_mean", "sim_time_std", "fig_sim_time.png", "Время симуляции (с)"),

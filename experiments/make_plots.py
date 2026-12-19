@@ -31,14 +31,23 @@ def plot_metrics(summary_path, out_dir, mountain_pct=None):
         return
     os.makedirs(out_dir, exist_ok=True)
 
-    # фильтр по mountain_pct
+    # если mountain_pct не задан — строим графики для каждой плотности гор
     if mountain_pct is None:
-        mountain_pct = float(rows[0].get("mountain_pct", 0) or 0)
-    rows = [r for r in rows
-            if abs(float(r.get("mountain_pct", 0) or 0) - mountain_pct) < 1e-9]
-    if not rows:
-        return
+        pcts = sorted({float(r.get("mountain_pct", 0) or 0) for r in rows})
+    else:
+        pcts = [float(mountain_pct)]
 
+    for pct in pcts:
+        pct_rows = [r for r in rows
+                    if abs(float(r.get("mountain_pct", 0) or 0) - pct) < 1e-9]
+        if not pct_rows:
+            return
+        # суффикс в имени файла, чтобы графики разных % гор не перезаписывались
+        suffix = f"_pct{pct:g}" if len(pcts) > 1 else ""
+        _plot_metrics_for_pct(pct, pct_rows, out_dir, suffix)
+
+
+def _plot_metrics_for_pct(pct, rows, out_dir, suffix):
     # группируем по (strategy, boids, n_drones) и усредняем по n_targets
     groups = {}
     for r in rows:
@@ -78,11 +87,12 @@ def plot_metrics(summary_path, out_dir, mountain_pct=None):
                 ax.plot(xs, ys, marker="o", label=_label(strat, boids))
         ax.set_xlabel("Число дронов")
         ax.set_ylabel(title)
-        ax.set_title(f"{title} (усреднено по целям)")
+        ax.set_title(f"{title} (% гор: {pct:g}, усреднено по целям)")
         ax.grid(True, alpha=0.3)
         ax.legend(fontsize=8)
         fig.tight_layout()
-        fig.savefig(os.path.join(out_dir, fname), dpi=120)
+        stem, ext = os.path.splitext(fname)
+        fig.savefig(os.path.join(out_dir, f"{stem}{suffix}{ext}"), dpi=120)
         plt.close(fig)
 
 

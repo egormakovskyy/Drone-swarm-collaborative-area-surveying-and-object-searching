@@ -107,6 +107,21 @@ def plot_lag(raw_path, out_path):
     if not by_n:
         return
 
+    xs = sorted(by_n.keys())
+    ys = [sum(by_n[n]) / len(by_n[n]) for n in xs]
+
+    fig, ax = plt.subplots(figsize=(7, 5))
+    ax.plot(xs, ys, marker="o", color="red")
+    ax.set_xlabel("Число дронов")
+    ax.set_ylabel("wall / sim (медленнее реального времени в X раз)")
+    ax.set_title("Лаг симуляции")
+    ax.grid(True, alpha=0.3)
+    fig.tight_layout()
+    os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
+    fig.savefig(out_path, dpi=120)
+    plt.close(fig)
+
+
 def plot_resilience(summary_path, out_dir):
     rows = load_summary(summary_path)
     if not rows:

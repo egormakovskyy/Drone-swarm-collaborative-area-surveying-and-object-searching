@@ -209,10 +209,11 @@ def _move(drone, world, drones, dt, bounce=True):
     if ny < 0: ny = 0; drone.angle = -drone.angle
     if ny > C.WORLD_H: ny = C.WORLD_H; drone.angle = -drone.angle
 
-    if world.has_mountains and world.is_blocked(nx, ny):
+    # Проверяем весь отрезок: длинный шаг может закончиться уже за горой.
+    if not world.los(drone.x, drone.y, nx, ny):
         ox, oy = drone.x, drone.y
-        free_x = not world.is_blocked(nx, oy)   # можно сдвинуться только по x
-        free_y = not world.is_blocked(ox, ny)   # можно сдвинуться только по y
+        free_x = world.los(ox, oy, nx, oy)
+        free_y = world.los(ox, oy, ox, ny)
         if free_x and not free_y:               # упёрлись в горизонтальную стену
             ny = oy
             if bounce: drone.angle = -drone.angle

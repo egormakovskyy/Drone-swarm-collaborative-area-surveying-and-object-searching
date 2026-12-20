@@ -3,20 +3,24 @@ import os
 import random
 import threading
 import tkinter as tk
+import unittest
+from pathlib import Path
 from tkinter import ttk, filedialog, messagebox
+from tkinter.scrolledtext import ScrolledText
 
 from src.config import EXPERIMENT_PARAMS, LIMITS, DEFAULTS, STRATEGY_ORDER
 from experiments.runner import build_matrix, run_batch, make_summary
 from experiments.make_plots import plot_metrics, plot_lag, plot_resilience
 
 RESULTS_DIR = "results"
+TESTS_DIR = Path(__file__).resolve().parents[1] / "tests"
 SPEC_STEPS = {
     "speed": 1.0,
     "sensor": 1.0,
     "comm_radius": 5.0,
     "comm_interval": 0.2,
     "p_fail": 0.005,
-    "mountain_pct": 5.0,  # <--- Новый шаг для гор
+    "mountain_pct": 5.0,
 }
 SPEC_LABELS = {
     "speed": "Скорость",
@@ -38,6 +42,18 @@ def _values_from_range(lo, hi, step):
         vals.append(round(v, 6))
         v += step
     return vals or [lo]
+
+
+class LogicTestResult(unittest.TestResult):
+    """Сохраняет и успешные проверки для показа полного отчёта."""
+
+    def __init__(self):
+        super().__init__()
+        self.passed = []
+
+    def addSuccess(self, test):
+        super().addSuccess(test)
+        self.passed.append(test)
 
 
 class ExperimentApp:
@@ -90,12 +106,64 @@ class ExperimentApp:
     def _show_menu(self):
         self.state = "menu"
         self._clear()
-        self.root.geometry("320x250")
+        self.root.geometry("")
 
         tk.Label(self.root, text="Эксперименты", font=("Consolas", 16, "bold")).pack(pady=15)
-        tk.Button(self.root, text="Тест метрик", width=28, height=2, command=self._show_metrics).pack(pady=5)
-        tk.Button(self.root, text="Тест масштабируемости", width=28, height=2, command=self._show_scale).pack(pady=5)
-        tk.Button(self.root, text="Выход", width=28, height=2, command=self.root.destroy).pack(pady=5)
+        for title, command in (
+            ("Тест метрик", self._show_metrics),
+            ("Тест масштабируемости", self._show_scale),
+            ("Автотесты логики", self._run_logic_tests),
+            ("Выход", self.root.destroy),
+        ):
+            tk.Button(self.root, text=title, width=28, height=2, command=command).pack(padx=40, pady=5)
+
+    def _run_logic_tests(self):
+        self.state = "logic"
+        self._clear()
+        self.root.geometry("760x510")
+        tk.Label(self.root, text="Автотесты логики", font=("Consolas", 16, "bold")).pack(pady=10)
+        summary = tk.Label(self.root, text="Выполняются проверки…", font=("Consolas", 12, "bold"))
+        summary.pack()
+        footer = tk.Frame(self.root)
+        footer.pack(side="bottom", fill="x", padx=10, pady=10)
+        tk.Button(footer, text="Назад", width=14, command=self._show_menu).pack(side="right", padx=4)
+        tk.Button(footer, text="Запустить снова", width=18, command=self._run_logic_tests).pack(side="right", padx=4)
+        report = ScrolledText(self.root, wrap="word", font="TkDefaultFont", padx=10, pady=8, spacing3=7)
+        report.pack(fill="both", expand=True, padx=14, pady=(10, 0))
+        report.tag_configure("ok", foreground="#16733a")
+        report.tag_configure("error", foreground="#b22222")
+        report.tag_configure("skip", foreground="#885500")
+        self.root.update_idletasks()
+
+        def row(test, status, tag, details=""):
+            report.insert("end", status + "   ", tag)
+            report.insert("end", (test.shortDescription() or str(test)) + "\n")
+            if details:
+                report.insert("end", details.rstrip() + "\n\n")
+
+        try:
+            suite = unittest.TestLoader().discover(str(TESTS_DIR), top_level_dir=str(TESTS_DIR.parent))
+            result = LogicTestResult()
+            suite.run(result)
+            if not result.testsRun and not result.errors:
+                summary.config(text="В папке tests нет автотестов.")
+                return
+            summary.config(text=f"Пройдено {len(result.passed)} из {result.testsRun}")
+            for test, details in result.failures + result.errors:
+                row(test, "Ошибка", "error", details)
+            for test in result.unexpectedSuccesses:
+                row(test, "Неожиданный успех", "error")
+            for test, reason in result.skipped:
+                row(test, "Пропущен", "skip", reason)
+            for test, _ in result.expectedFailures:
+                row(test, "Ожидаемая ошибка", "skip")
+            for test in result.passed:
+                row(test, "Пройден", "ok")
+        except Exception as exc:
+            summary.config(text="Не удалось запустить автотесты")
+            report.insert("end", str(exc), "error")
+        finally:
+            report.config(state="disabled")
 
     def _strat_block(self, parent):
         f = tk.LabelFrame(parent, text="Стратегии")

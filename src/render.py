@@ -1,5 +1,3 @@
-"""Pygame drawing, visual assets and map coordinates."""
-
 import math
 from collections import deque
 from functools import lru_cache
@@ -64,16 +62,18 @@ class Layout:
         )
         return pygame.Rect(x, y, end_x - x, end_y - y)
 
-    def drone_at(self, pos, drones, selected=None):
+    def drone_at(self, pos, drones, selected=None, *, include_failed=False):
         x, y = pos[0] - self.map.x, pos[1] - self.map.y
         nearby = []
         for drone in drones:
-            if drone.alive:
+            if drone.alive or include_failed:
                 dx, dy = self.world_to_map(drone.x, drone.y)
                 nearby.append((math.hypot(dx - x, dy - y), drone))
         distance, drone = min(
             nearby,
-            key=lambda item: (item[0], item[1] is not selected, -item[1].id),
+            key=lambda item: (
+                item[0], item[1] is not selected, not item[1].alive, -item[1].id
+            ),
             default=(math.inf, None),
         )
         return drone if distance <= 16 else None
@@ -195,6 +195,16 @@ def connected(a, b, world, radius):
     return math.hypot(a.x - b.x, a.y - b.y) <= radius and world.los(
         a.x, a.y, b.x, b.y
     )
+
+
+def visible_drones(drones, view, world, radius):
+    """Use the same drones for drawing and picking on the current map."""
+    if view is None:
+        return drones
+    return [
+        d for d in drones
+        if d.alive and (d is view or connected(d, view, world, radius))
+    ]
 
 
 def _adjacent(cx, cy):
@@ -336,19 +346,10 @@ class MapRenderer:
             (0, 0),
         )
 
+        visible = visible_drones(drones, view, world, params["comm_radius"])
         if view is None:
-            visible = drones
             self._coverage(world)
         else:
-            visible = [
-                d
-                for d in drones
-                if d.alive
-                and (
-                    d is view
-                    or connected(d, view, world, params["comm_radius"])
-                )
-            ]
             self._local_coverage(view, world, params["strategy"])
 
         if layers.get("grid"):

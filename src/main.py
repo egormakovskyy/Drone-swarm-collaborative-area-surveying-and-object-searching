@@ -1,5 +1,3 @@
-"""Interactive Pygame entry point for the drone swarm simulator."""
-
 import math
 import random
 from collections import deque
@@ -101,9 +99,27 @@ def _exchange_maps(world, drones, radius):
     return links
 
 
+def _fail_drone(world, drone, journal, *, manual=False):
+    drone.alive = False
+    message = f"{drone_name(drone)} вышел из строя"
+    if manual:
+        message += " (вручную)"
+    journal.append((world.sim_time, message, DANGER))
+
+
+def _check_mission_end(world, drones, journal):
+    """Check for the last failure even when the simulation is paused."""
+    if not world.any_alive(drones):
+        world.finished = True
+        world.finish_reason = "all_dead"
+    if world.finished:
+        color = DANGER if world.finish_reason == "all_dead" else ACCENT
+        journal.append((world.sim_time, FINISH_MESSAGES[world.finish_reason], color))
+
+
 def _step_mission(world, drones, params, comm_timer, links, journal):
     """Advance the simulation and log events for the interface."""
-    if not journal:
+    if world.sim_time == 0:
         journal.append((world.sim_time, "Миссия началась", ACCENT))
 
     world.sim_time += C.DT
@@ -114,10 +130,7 @@ def _step_mission(world, drones, params, comm_timer, links, journal):
                 drone.alive
                 and world.rng_fail.random() < params["p_fail"] * C.DT
             ):
-                drone.alive = False
-                journal.append(
-                    (now, f"{drone_name(drone)} вышел из строя", DANGER)
-                )
+                _fail_drone(world, drone, journal)
     for drone in drones:
         if drone.alive:
             STRATEGIES[params["strategy"]](
@@ -146,12 +159,7 @@ def _step_mission(world, drones, params, comm_timer, links, journal):
     for index, target in enumerate(world.targets):
         if target["found"] and not found_before[index]:
             journal.append((now, f"Обнаружен объект {index + 1}", ACCENT))
-    if not world.any_alive(drones):
-        world.finished = True
-        world.finish_reason = "all_dead"
-    if world.finished:
-        color = DANGER if world.finish_reason == "all_dead" else ACCENT
-        journal.append((now, FINISH_MESSAGES[world.finish_reason], color))
+    _check_mission_end(world, drones, journal)
     return comm_timer, links
 
 
@@ -191,7 +199,7 @@ def main():
 
             stopped = paused or world.finished
             action = ui.handle_event(
-                event, paused, world, drones, selected, journal
+                event, paused, world, drones, selected, journal, view
             )
             if event.type == pygame.KEYDOWN:
                 if getattr(event, "scancode", 0) == pygame.KSCAN_R and stopped:
@@ -209,6 +217,11 @@ def main():
                     ui.mouse = window.position(pygame.mouse.get_pos())
                 elif name == "pause" and not world.finished:
                     paused = not paused
+                elif name == "fail":
+                    _fail_drone(world, drone, journal, manual=True)
+                    _check_mission_end(world, drones, journal)
+                    if view is drone:
+                        view = None
                 elif name in ("select", "view"):
                     selected = drone
                     if name == "view":

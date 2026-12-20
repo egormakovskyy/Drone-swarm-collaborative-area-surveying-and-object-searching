@@ -5,6 +5,8 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
+import pygame
+
 # Модули симулятора импортируют друг друга относительно каталога src.
 SRC_DIR = str(Path(__file__).resolve().parents[1] / "src")
 if SRC_DIR not in sys.path:
@@ -13,7 +15,9 @@ if SRC_DIR not in sys.path:
 from config import CELL_SIZE, GRID_H, GRID_W
 from drone import Drone
 from main import _exchange_maps, _step_mission
+from render import Layout, MIN_SIZE
 from strategies import _move, stigmergy, zones
+from ui import MissionUI
 from world import World
 
 
@@ -90,6 +94,35 @@ class SimulationTests(unittest.TestCase):
         self.assertFalse(self.world.targets[0]["found"])
         self.assertTrue(self.world.finished)
         self.assertEqual(self.world.finish_reason, "all_dead")
+
+    def test_middle_click_only_fails_drones_while_paused(self):
+        """Нажатие колёсика на дроне или его номере вызывает отказ только на паузе."""
+        layout = Layout(MIN_SIZE)
+        ui = MissionUI(None, None, self.world.params, layout)
+        other = Drone(*center(30, 30), random.Random(2))
+        drones = [self.drone, other]
+
+        def click(pos, view=None, paused=True):
+            event = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=2, pos=pos)
+            return ui.handle_event(event, paused, self.world, drones, view, [], view)
+
+        x, y = layout.world_to_map(other.x, other.y)
+        pos = layout.map.x + x, layout.map.y + y
+        slot = list(ui._drone_slots(drones))[1][1].center
+        self.assertEqual(click(pos), ("fail", other))
+        self.assertEqual(click(slot), ("fail", other))
+        self.assertIsNone(click(pos, paused=False))
+        self.assertIsNone(click(slot, paused=False))
+        self.assertIsNone(click(layout.map.center))
+        self.assertIsNone(click(pos, self.drone))
+        self.world.finished = True
+        self.assertIsNone(click(pos))
+        self.assertIsNone(click(slot))
+        self.world.finished = False
+        other.alive = False
+        self.drone.x, self.drone.y = other.x + 1, other.y
+        self.assertIsNone(click(pos))
+        self.assertIsNone(click(slot))
 
     def test_surveyed_cell_stays_unavailable_after_drone_leaves(self):
         """На обследованных клетках нельзя размещать цели."""

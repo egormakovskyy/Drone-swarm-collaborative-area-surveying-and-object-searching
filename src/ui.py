@@ -19,6 +19,7 @@ from render import (
     label,
     map_counts,
     panel,
+    visible_drones,
 )
 
 FIELD_LABELS = {
@@ -180,7 +181,7 @@ class MissionUI:
                 pass
         self.typed_field, self.typed = None, ""
 
-    def handle_event(self, e, paused, world, drones, selected, journal):
+    def handle_event(self, e, paused, world, drones, selected, journal, view=None):
         stopped = paused or world.finished
         hover = self._hover_field()
         if (
@@ -196,6 +197,25 @@ class MissionUI:
             self.journal_offset = min(
                 max_offset, max(0, self.journal_offset + e.y)
             )
+        if (
+            e.type == pygame.MOUSEBUTTONDOWN
+            and e.button == pygame.BUTTON_MIDDLE
+            and paused
+            and not world.finished
+        ):
+            if self.layout.map.collidepoint(e.pos):
+                visible = visible_drones(
+                    drones, view, world, self.applied["comm_radius"]
+                )
+                drone = self.layout.drone_at(
+                    e.pos, visible, selected, include_failed=True
+                )
+                if drone is not None and drone.alive:
+                    return "fail", drone
+            else:
+                for drone, rect in self._drone_slots(drones):
+                    if drone.alive and rect.collidepoint(e.pos):
+                        return "fail", drone
         if e.type == pygame.MOUSEBUTTONDOWN and e.button == 1:
             return self._click(
                 e.pos, stopped, world.finished, drones, selected
@@ -570,22 +590,22 @@ class MissionUI:
             return
         name = drone_name(selected)
         state = "Активен" if selected.alive else "Отказ"
-        label(screen, f.body, f"{name} · {state}", (x + 10, 452))
-        peers = (
-            sum(
-                d is not selected
+        strategy = self.applied["strategy"]
+        state_y = 469 if strategy == "random" else 452
+        label(screen, f.body, f"{name} · {state}", (x + 10, state_y))
+        if strategy != "random":
+            peers = sum(
+                selected.alive
+                and d is not selected
                 and d.alive
                 and connected(selected, d, world, self.applied["comm_radius"])
                 for d in drones
             )
-            if selected.alive
-            else 0
-        )
-        info = f"В зоне связи: {peers}"
-        if self.applied["strategy"] == "zones":
-            sector = round(360 / len(drones))
-            info = f"Сектор {sector}° · Связь: {peers}"
-        label(screen, f.small, info, (x + 10, 482), MUTED)
+            if strategy == "zones":
+                info = f"Сектор №{selected.id + 1} · Связь: {peers}"
+            else:
+                info = f"В зоне связи: {peers}"
+            label(screen, f.small, info, (x + 10, 482), MUTED)
         self._button(
             self.drone_view_rect,
             "Общая карта" if view else "Карта дрона",
@@ -672,8 +692,9 @@ class MissionUI:
         label(
             screen,
             f.small,
-            "На паузе: левая кнопка по дрону — его карта, по клетке — гора. "
-            "Правая кнопка — объект.  R — сброс правок.",
+            "На паузе: ЛКМ по дрону — его карта, по клетке — гора.  "
+            "ПКМ — объект.  Нажатие колёсика по дрону или его номеру — отказ.  "
+            "R — сброс правок.",
             (x + 105, y + 17),
             MUTED,
         )

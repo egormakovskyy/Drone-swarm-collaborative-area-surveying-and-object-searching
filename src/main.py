@@ -1,3 +1,7 @@
+"""@file
+@brief Управление симуляцией и обработка событий.
+"""
+
 import math
 import random
 from collections import deque
@@ -23,6 +27,11 @@ from world import World
 
 
 def _parse_seed(s):
+    """@brief Разбирает введённое начальное значение генератора.
+
+    @param s Текстовое значение.
+    @return Целое число или None при пустом или некорректном вводе.
+    """
     if s == "":
         return None
     try:
@@ -32,6 +41,15 @@ def _parse_seed(s):
 
 
 def build_scene(applied_params, mountains=None, targets=None):
+    """@brief Создаёт рой в центре карты и назначает равные угловые секторы.
+
+    @details Если рельеф или цели не переданы, генерирует их по настройкам сцены.
+
+    @param applied_params Применённые настройки симуляции.
+    @param mountains Готовые горные клетки или None для генерации.
+    @param targets Координаты объектов или None для генерации.
+    @return Пара из модели среды и списка дронов.
+    """
     Drone._next_id = 0
     seed_val = _parse_seed(applied_params["seed_targets"])
     world = World(
@@ -66,7 +84,14 @@ def build_scene(applied_params, mountains=None, targets=None):
 
 
 def _scene_params(applied, seeds, keep_map=False, keep_targets=False):
-    """Запоминает сиды для восстановления карты клавишей R."""
+    """@brief Обновляет начальные значения генераторов для восстановления сцены.
+
+    @param applied Настройки из интерфейса.
+    @param seeds Обновляемый словарь начальных значений.
+    @param keep_map Сохранять прежнее автоматическое значение для гор.
+    @param keep_targets Сохранять прежнее автоматическое значение для целей.
+    @return Настройки с выбранными значениями генераторов.
+    """
     for key, keep in (
         ("seed_mountains", keep_map),
         ("seed_targets", keep_targets),
@@ -79,11 +104,25 @@ def _scene_params(applied, seeds, keep_map=False, keep_targets=False):
 
 
 def _snapshot(world):
-    """Сохраняет ручную правку карты и объектов между прогонами."""
+    """@brief Сохраняет геометрию сцены для повторного запуска.
+
+    @param world Модель среды.
+    @return Множество горных клеток и список координат целей.
+    """
     return set(world.mountain_cells), [(t["x"], t["y"]) for t in world.targets]
 
 
 def _exchange_maps(world, drones, radius):
+    """@brief Объединяет карты каждой пары действующих дронов в пределах прямой связи.
+
+    @details При прямой видимости дроны передают друг другу сведения об обследованных
+    клетках, горах и обнаруженных целях.
+
+    @param world Модель среды.
+    @param drones Список дронов.
+    @param radius Радиус связи в единицах модели.
+    @return Множество пар идентификаторов участников обмена.
+    """
     links = set()
     active = [d for d in drones if d.alive]
     for next_index, a in enumerate(active, start=1):
@@ -100,6 +139,13 @@ def _exchange_maps(world, drones, radius):
 
 
 def _fail_drone(world, drone, journal, *, manual=False):
+    """@brief Выводит дрон из строя и записывает время и вид отказа в журнал.
+
+    @param world Модель среды.
+    @param drone Рассматриваемый дрон.
+    @param journal Журнал событий миссии.
+    @param manual Признак отказа по команде пользователя.
+    """
     drone.alive = False
     message = f"{drone_name(drone)} вышел из строя"
     if manual:
@@ -108,7 +154,12 @@ def _fail_drone(world, drone, journal, *, manual=False):
 
 
 def _check_mission_end(world, drones, journal):
-    """Check for the last failure even when the simulation is paused."""
+    """@brief Проверяет отказ всего роя даже на паузе и записывает итог завершённой миссии.
+
+    @param world Модель среды.
+    @param drones Список дронов.
+    @param journal Журнал событий миссии.
+    """
     if not world.any_alive(drones):
         world.finished = True
         world.finish_reason = "all_dead"
@@ -118,7 +169,20 @@ def _check_mission_end(world, drones, journal):
 
 
 def _step_mission(world, drones, params, comm_timer, links, journal):
-    """Advance the simulation and log events for the interface."""
+    """@brief Выполняет один шаг интерактивной миссии.
+
+    @details После проверки отказов активные дроны движутся и обследуют карту. В
+    режиме zones по таймеру происходит обмен картами. Затем система проверяет
+    обнаружение целей и завершение миссии.
+
+    @param world Модель среды.
+    @param drones Список дронов.
+    @param params Параметры симуляции.
+    @param comm_timer Время с последнего обмена в модельных секундах.
+    @param links Пары идентификаторов при прошлом обмене или None до первого обмена.
+    @param journal Журнал событий миссии.
+    @return Обновлённый таймер обмена и состояние связей.
+    """
     if world.sim_time == 0:
         journal.append((world.sim_time, "Миссия началась", ACCENT))
 
@@ -164,6 +228,7 @@ def _step_mission(world, drones, params, comm_timer, links, journal):
 
 
 def main():
+    """@brief Запускает окно симуляции и обрабатывает команды пользователя до выхода."""
     window = Window()
     fonts = Fonts()
     clock = pygame.time.Clock()

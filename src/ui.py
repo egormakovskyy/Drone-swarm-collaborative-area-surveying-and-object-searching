@@ -1,4 +1,6 @@
-"""Mission controls, settings and the live statistics panels."""
+"""@file
+@brief Управление миссией, настройками и отображением статистики.
+"""
 
 import pygame
 
@@ -51,7 +53,15 @@ FINISH_MESSAGES = {
 
 
 class MissionUI:
+    """@brief Панели управления симуляцией и наблюдения за миссией."""
     def __init__(self, screen, fonts, defaults, layout):
+        """@brief Создаёт элементы управления и хранит редактируемые и применённые параметры.
+
+        @param screen Поверхность вывода.
+        @param fonts Набор шрифтов.
+        @param defaults Исходные настройки.
+        @param layout Компоновка окна.
+        """
         self.fonts = fonts
         self.mouse = (0, 0)
         self.fullscreen = False
@@ -81,6 +91,11 @@ class MissionUI:
         self.reflow(screen, layout)
 
     def reflow(self, screen, layout):
+        """@brief Пересчитывает расположение элементов после изменения размеров окна.
+
+        @param screen Поверхность вывода.
+        @param layout Компоновка окна.
+        """
         self.screen, self.layout = screen, layout
         width, _ = layout.size
         left, right = layout.left, layout.right
@@ -115,24 +130,40 @@ class MissionUI:
         self.journal_rows = self.journal_rect.height // 25
 
     def apply(self):
+        """@brief Завершает ввод и сохраняет настройки текущего запуска.
+
+        @return Копия применённых параметров.
+        """
         self._commit()
         self.applied = dict(self.params)
         return dict(self.applied)
 
     def restore_applied(self):
+        """@brief Возвращает поля к последним применённым значениям."""
         self.params = dict(self.applied)
 
     def reset_journal(self):
+        """@brief Сбрасывает прокрутку журнала на исходную позицию."""
         self.journal_offset = 0
 
     @staticmethod
     def _steppers(rect):
+        """@brief Определяет области кнопок уменьшения и увеличения.
+
+        @param rect Границы элемента в пикселях.
+        @return Два прямоугольника кнопок.
+        """
         return (
             pygame.Rect(rect.right - 56, rect.y + 4, 24, rect.height - 8),
             pygame.Rect(rect.right - 28, rect.y + 4, 24, rect.height - 8),
         )
 
     def _drone_slots(self, drones):
+        """@brief Располагает номера дронов рядами по пять.
+
+        @param drones Список дронов.
+        @return Итератор пар из дрона и прямоугольника его кнопки.
+        """
         for index, drone in enumerate(drones):
             yield (
                 drone,
@@ -145,6 +176,10 @@ class MissionUI:
             )
 
     def _hover_field(self):
+        """@brief Определяет поле под курсором.
+
+        @return Ключ настройки или None.
+        """
         return next(
             (
                 key
@@ -155,6 +190,11 @@ class MissionUI:
         )
 
     def _set(self, key, value):
+        """@brief Присваивает настройке значение с учётом допустимых границ.
+
+        @param key Ключ настройки.
+        @param value Новое значение настройки.
+        """
         lo, hi, _ = self.ranges[key]
         value = min(hi, max(lo, value))
         self.params[key] = (
@@ -162,6 +202,11 @@ class MissionUI:
         )
 
     def _change(self, key, direction):
+        """@brief Изменяет параметр на шаг в заданном направлении.
+
+        @param key Ключ настройки.
+        @param direction Направление изменения.
+        """
         if key == "time":
             index = C.TIME_SCALES.index(self.time_scale) + direction
             self.time_scale = C.TIME_SCALES[
@@ -171,6 +216,7 @@ class MissionUI:
             self._set(key, self.params[key] + direction * self.ranges[key][2])
 
     def _commit(self):
+        """@brief Завершает редактирование поля и обрабатывает введённое значение."""
         key = self.typed_field
         if key in SEED_FIELDS:
             self.params[key] = self.typed
@@ -182,6 +228,20 @@ class MissionUI:
         self.typed_field, self.typed = None, ""
 
     def handle_event(self, e, paused, world, drones, selected, journal, view=None):
+        """@brief Обрабатывает ввод и определяет команду для основного цикла.
+
+        @details Нажатие средней кнопки по аппарату или его номеру позволяет запросить
+        ручной отказ во время паузы.
+
+        @param e Событие Pygame.
+        @param paused Признак паузы.
+        @param world Модель среды.
+        @param drones Список дронов.
+        @param selected Выбранный дрон или None.
+        @param journal Журнал событий миссии.
+        @param view Дрон для локального просмотра или None для общей карты.
+        @return Пара из команды и аргумента либо None.
+        """
         stopped = paused or world.finished
         hover = self._hover_field()
         if (
@@ -225,6 +285,15 @@ class MissionUI:
         return None
 
     def _click(self, pos, stopped, finished, drones, selected):
+        """@brief Обрабатывает щелчок по кнопкам и полям панели.
+
+        @param pos Позиция в пикселях.
+        @param stopped Признак остановки движения.
+        @param finished Признак завершения миссии.
+        @param drones Список дронов.
+        @param selected Выбранный дрон или None.
+        @return Команда с аргументом или None.
+        """
         self._commit()
         self.focus = None
         for name, rect in self.header.items():
@@ -267,6 +336,13 @@ class MissionUI:
         return None
 
     def _click_stepper(self, rect, pos, key):
+        """@brief Проверяет попадание в кнопки изменения параметра и обрабатывает нажатие.
+
+        @param rect Границы элемента в пикселях.
+        @param pos Позиция в пикселях.
+        @param key Ключ настройки.
+        @return True при попадании в кнопку.
+        """
         for direction, button in zip((-1, 1), self._steppers(rect)):
             if button.collidepoint(pos):
                 self._change(key, direction)
@@ -274,6 +350,12 @@ class MissionUI:
         return False
 
     def _key(self, e, hover):
+        """@brief Обрабатывает клавиши управления и редактирования.
+
+        @param e Событие Pygame.
+        @param hover Поле под курсором.
+        @return Команда с аргументом либо None.
+        """
         if e.key == pygame.K_SPACE:
             return "pause", None
 
@@ -304,6 +386,11 @@ class MissionUI:
         return None
 
     def _input(self, key, e):
+        """@brief Обновляет строку ввода числового параметра.
+
+        @param key Ключ настройки.
+        @param e Событие Pygame.
+        """
         char = getattr(e, "unicode", "")
         if e.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
             self._commit()
@@ -340,6 +427,15 @@ class MissionUI:
             self.typed = (self.typed + char)[:9]
 
     def draw(self, world, drones, paused, selected, view, journal):
+        """@brief Отрисовывает панели управления, показатели и подсказки.
+
+        @param world Модель среды.
+        @param drones Список дронов.
+        @param paused Признак паузы.
+        @param selected Выбранный дрон или None.
+        @param view Дрон для локального просмотра или None для общей карты.
+        @param journal Журнал событий миссии.
+        """
         self._draw_header(world, paused)
         self._draw_left(paused or world.finished)
         self._draw_right(world, drones, selected, view, journal)
@@ -356,6 +452,15 @@ class MissionUI:
         enabled=True,
         small=False,
     ):
+        """@brief Рисует кнопку с учётом её состояния.
+
+        @param rect Границы элемента в пикселях.
+        @param title Подпись элемента.
+        @param active Признак активного состояния.
+        @param primary Выделить как основную кнопку.
+        @param enabled Доступность кнопки.
+        @param small Использовать уменьшенный шрифт.
+        """
         mouse = self.mouse
         fill = FIELD
         text = TEXT if enabled else MUTED
@@ -369,6 +474,11 @@ class MissionUI:
         label(self.screen, font, title, rect.center, text, "center")
 
     def _draw_header(self, world, paused):
+        """@brief Выводит состояние миссии, время и основные команды.
+
+        @param world Модель среды.
+        @param paused Признак паузы.
+        """
         screen, f = self.screen, self.fonts
         width, _ = self.layout.size
         pygame.draw.rect(screen, PANEL, (0, 0, width, 74))
@@ -413,6 +523,10 @@ class MissionUI:
         self._button(self.header["fullscreen"], title, active=self.fullscreen)
 
     def _draw_left(self, stopped):
+        """@brief Рисует левую панель настроек и слоёв карты.
+
+        @param stopped Признак остановки движения.
+        """
         screen, f = self.screen, self.fonts
         rect = self.layout.left
         x = rect.x + 12
@@ -445,6 +559,7 @@ class MissionUI:
         )
 
     def _draw_settings(self):
+        """@brief Выводит редактируемые параметры симуляции."""
         hovered = self._hover_field()
         for key, rect in self.fields.items():
             value = self.params[key]
@@ -467,6 +582,14 @@ class MissionUI:
     def _draw_value(
         self, rect, title, value, *, steppers=True, highlighted=False
     ):
+        """@brief Рисует значение параметра и при необходимости кнопки изменения.
+
+        @param rect Границы элемента в пикселях.
+        @param title Подпись элемента.
+        @param value Отображаемое значение.
+        @param steppers Показывать кнопки изменения.
+        @param highlighted Выделить поле.
+        """
         screen, f = self.screen, self.fonts
         panel(screen, rect, (35, 62, 65) if highlighted else FIELD, radius=7)
         value_right = rect.right - (63 if steppers else 8)
@@ -500,6 +623,12 @@ class MissionUI:
                 self._button(button, caption, small=True)
 
     def _draw_switch(self, rect, title, checked):
+        """@brief Рисует переключатель с подписью.
+
+        @param rect Границы элемента в пикселях.
+        @param title Подпись элемента.
+        @param checked Состояние переключателя.
+        """
         screen, f = self.screen, self.fonts
         panel(
             screen,
@@ -525,6 +654,14 @@ class MissionUI:
         )
 
     def _draw_right(self, world, drones, selected, view, journal):
+        """@brief Отображает ход миссии, список аппаратов и события.
+
+        @param world Модель среды.
+        @param drones Список дронов.
+        @param selected Выбранный дрон или None.
+        @param view Дрон для локального просмотра или None для общей карты.
+        @param journal Журнал событий миссии.
+        """
         screen, f = self.screen, self.fonts
         panel(screen, self.layout.right)
         x = self.layout.right.x + 14
@@ -576,6 +713,13 @@ class MissionUI:
         self._draw_journal(journal)
 
     def _draw_drone(self, world, drones, selected, view):
+        """@brief Показывает состояние выбранного аппарата и сведения для его стратегии.
+
+        @param world Модель среды.
+        @param drones Список дронов.
+        @param selected Выбранный дрон или None.
+        @param view Дрон для локального просмотра или None для общей карты.
+        """
         screen, f = self.screen, self.fonts
         x = self.layout.right.x + 14
         panel(screen, pygame.Rect(x, 445, 266, 69), FIELD, 8)
@@ -615,6 +759,10 @@ class MissionUI:
         )
 
     def _draw_journal(self, journal):
+        """@brief Выводит видимую часть журнала с учётом прокрутки.
+
+        @param journal Журнал событий миссии.
+        """
         screen, f = self.screen, self.fonts
         x = self.layout.right.x + 14
         label(screen, f.heading, "Журнал событий", (x, 532))
@@ -645,6 +793,11 @@ class MissionUI:
             label(screen, f.small, message, (x + 48, y + 1))
 
     def _draw_map_labels(self, world, view):
+        """@brief Размещает название текущей карты и условные обозначения.
+
+        @param world Модель среды.
+        @param view Дрон для локального просмотра или None для общей карты.
+        """
         screen, f = self.screen, self.fonts
         rect = self.layout.map
         tag = pygame.Rect(rect.x + 12, rect.y + 12, 143, 29)
@@ -677,6 +830,7 @@ class MissionUI:
             label(screen, f.heading, reason, box.center, TEXT, "center")
 
     def _draw_help(self):
+        """@brief Показывает подсказки по управлению мышью и клавиатурой."""
         screen, f = self.screen, self.fonts
         rect = self.layout.help
         panel(screen, rect, radius=8)

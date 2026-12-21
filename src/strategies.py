@@ -1,3 +1,7 @@
+"""@file
+@brief Планирование пути, стратегии поиска и стайное движение.
+"""
+
 import math
 import config as C
 from world import ray_blocked
@@ -10,16 +14,33 @@ PATH_MARGIN = 1.5      # запас от известных гор при сре
 
 
 def _cell_center(cx, cy):
+    """@brief Переводит индексы клетки в координаты её центра.
+
+    @param cx Индекс столбца.
+    @param cy Индекс строки.
+    @return Пара координат в единицах модели.
+    """
     return ((cx + 0.5) * C.CELL_SIZE, (cy + 0.5) * C.CELL_SIZE)
 
 
 def _angle_in_sector(ang, center, span):
+    """@brief Проверяет принадлежность направления сектору с учётом перехода через полный оборот.
+
+    @param ang Проверяемый угол в радианах.
+    @param center Направление центра сектора в радианах.
+    @param span Ширина сектора в радианах.
+    @return True для направлений внутри сектора и на границе.
+    """
     diff = (ang - center + math.pi) % (2 * math.pi) - math.pi
     return abs(diff) <= span / 2
 
 
 def _sector_mask(drone):
-    """Маска клеток сектора дрона (считается один раз)."""
+    """@brief Вычисляет и сохраняет маску сектора дрона.
+
+    @param drone Рассматриваемый дрон.
+    @return Булева сетка принадлежности клеток сектору.
+    """
     if drone._sector_mask is None:
         mask = [[False] * C.GRID_W for _ in range(C.GRID_H)]
         if drone.sector_angle is not None:
@@ -35,10 +56,15 @@ def _sector_mask(drone):
 
 # ---------------------------------------------------------------- навигация
 def _bfs(drone, world):
-    """Поиск в ширину по сетке от клетки дрона. Проходимы все клетки, кроме
-    известных дрону гор (неизвестное считается проходимым).
-    Возвращает (order, parent): клетки в порядке удаления от дрона и
-    «родителя» каждой клетки для восстановления пути."""
+    """@brief Обходит достижимые клетки поиском в ширину.
+
+    @details Поиск начинается в клетке дрона. Только известные ему горы считаются
+    непроходимыми. Предшественники позволяют восстановить кратчайший путь по сетке.
+
+    @param drone Рассматриваемый дрон.
+    @param world Модель среды.
+    @return Индексы клеток в порядке обхода и массив предшественников.
+    """
     W, H = C.GRID_W, C.GRID_H
     mtn = drone.mtn
     sx, sy = world.cell_of(drone.x, drone.y)
@@ -68,6 +94,12 @@ def _bfs(drone, world):
 
 
 def _build_path(parent, goal):
+    """@brief Восстанавливает маршрут по цепочке предшественников.
+
+    @param parent Массив предшественников обхода.
+    @param goal Линейный индекс назначения.
+    @return Список координат центров клеток в порядке движения.
+    """
     cells = []
     i = goal
     while i != -1:
@@ -81,7 +113,13 @@ def _build_path(parent, goal):
 
 
 def _clear_line(drone, tx, ty):
-    """Отрезок дрон→(tx,ty) не задевает известные дрону горы (с запасом по бокам)."""
+    """@brief Проверяет прямой путь с боковым запасом до известных гор.
+
+    @param drone Рассматриваемый дрон.
+    @param tx Координата X конечной точки.
+    @param ty Координата Y конечной точки.
+    @return True, если отрезок свободен.
+    """
     x, y = drone.x, drone.y
     dx, dy = tx - x, ty - y
     L = math.hypot(dx, dy)
@@ -94,6 +132,13 @@ def _clear_line(drone, tx, ty):
     lo_y, hi_y = 0.0, C.WORLD_H
 
     def cl(v, lo, hi):
+        """@brief Ограничивает значение заданным диапазоном.
+
+        @param v Исходное число.
+        @param lo Нижняя граница.
+        @param hi Верхняя граница.
+        @return Значение внутри закрытого интервала.
+        """
         return min(hi, max(lo, v))
 
     for k in (0.0, 1.0, -1.0):
@@ -105,9 +150,17 @@ def _clear_line(drone, tx, ty):
 
 
 def _waypoint(drone, world, dt, pick_goal):
-    """Возвращает точку (x, y), к которой надо лететь, или None, если цели нет.
-    pick_goal(order) выбирает индекс клетки-цели среди достижимых клеток
-    (order — в порядке возрастания длины пути от дрона)."""
+    """@brief Обновляет план движения и выбирает следующую путевую точку.
+
+    @details При перепланировании передаёт функции выбора назначения список достижимых
+    клеток в порядке возрастания длины пути.
+
+    @param drone Рассматриваемый дрон.
+    @param world Модель среды.
+    @param dt Шаг модельного времени в секундах.
+    @param pick_goal Функция выбора индекса назначения.
+    @return Координаты точки или None при отсутствии маршрута.
+    """
     W = C.GRID_W
     drone.replan_t += dt
     stale = (drone.replan_t >= REPLAN_PERIOD
@@ -143,13 +196,27 @@ def _waypoint(drone, world, dt, pick_goal):
 
 # ---------------------------------------------------------------- движение
 def _steer_to(drone, tx, ty, dt):
+    """@brief Поворачивает дрон в сторону путевой точки с учётом шага времени.
+
+    @param drone Рассматриваемый дрон.
+    @param tx Координата X конечной точки.
+    @param ty Координата Y конечной точки.
+    @param dt Шаг модельного времени в секундах.
+    """
     desired = math.atan2(ty - drone.y, tx - drone.x)
     diff = (desired - drone.angle + math.pi) % (2 * math.pi) - math.pi
     drone.angle += max(-C.TURN_RATE * dt, min(C.TURN_RATE * dt, diff))
 
 
 def _neighbors_in_radius(drone, drones, r, world=None):
-    """Соседи в радиусе r. Горы перекрывают видимость/связь."""
+    """@brief Находит активных соседей в пределах заданного расстояния.
+
+    @param drone Рассматриваемый дрон.
+    @param drones Список дронов.
+    @param r Радиус поиска в единицах модели.
+    @param world Модель среды.
+    @return Список соседей с учётом преград, если задана среда.
+    """
     out = []
     for d in drones:
         if d is drone or not d.alive:
@@ -162,6 +229,14 @@ def _neighbors_in_radius(drone, drones, r, world=None):
 
 
 def _boids_forces(drone, drones, r_comm, world=None):
+    """@brief Рассчитывает совместное влияние соседей по правилам Boids.
+
+    @param drone Рассматриваемый дрон.
+    @param drones Список дронов.
+    @param r_comm Радиус связи в единицах модели.
+    @param world Модель среды.
+    @return Компоненты результирующей силы по осям X и Y.
+    """
     ax = ay = 0.0
     neigh = _neighbors_in_radius(drone, drones, r_comm, world)
     if not neigh:
@@ -183,6 +258,13 @@ def _boids_forces(drone, drones, r_comm, world=None):
 
 
 def _apply_force_to_angle(drone, ax, ay, dt):
+    """@brief Корректирует направление полёта по результирующей силе.
+
+    @param drone Рассматриваемый дрон.
+    @param ax Компонента силы по оси X.
+    @param ay Компонента силы по оси Y.
+    @param dt Шаг модельного времени в секундах.
+    """
     if abs(ax) + abs(ay) < 1e-9:
         return
     desired = math.atan2(ay, ax)
@@ -191,8 +273,17 @@ def _apply_force_to_angle(drone, ax, ay, dt):
 
 
 def _move(drone, world, drones, dt, bounce=True):
-    """Шаг дрона. Горы непроходимы: при столкновении дрон скользит вдоль стены,
-    а при bounce=True ещё и отражается (как от границы мира)."""
+    """@brief Перемещает дрон на один шаг с учётом границ и препятствий.
+
+    @details При столкновении с горой допускает скольжение вдоль неё. Отражение курса
+    зависит от параметра bounce.
+
+    @param drone Рассматриваемый дрон.
+    @param world Модель среды.
+    @param drones Список дронов.
+    @param dt Шаг модельного времени в секундах.
+    @param bounce Отражать курс при столкновении.
+    """
     p = world.params
     speed = p["speed"]
     slow_r = max(3.0, speed * 0.3)
@@ -231,12 +322,25 @@ def _move(drone, world, drones, dt, bounce=True):
 
 
 def _wander(drone, dt):
+    """@brief Изменяет курс для свободного блуждания.
+
+    @param drone Рассматриваемый дрон.
+    @param dt Шаг модельного времени в секундах.
+    """
     if drone.rng.random() < 2.0 * dt:
         drone.angle += drone.rng.uniform(-math.pi, math.pi)
 
 
 # ---------------------------------------------------------------- стратегии
 def random_walk(drone, world, drones, dt, use_boids=False):
+    """@brief Выполняет шаг случайного блуждания с возможной поправкой Boids.
+
+    @param drone Рассматриваемый дрон.
+    @param world Модель среды.
+    @param drones Список дронов.
+    @param dt Шаг модельного времени в секундах.
+    @param use_boids Учитывать правила стайного движения Boids.
+    """
     if drone.rng.random() < 1.5 * dt:
         drone.angle += drone.rng.uniform(-math.pi / 2, math.pi / 2)
     if use_boids:
@@ -246,6 +350,17 @@ def random_walk(drone, world, drones, dt, use_boids=False):
 
 
 def stigmergy(drone, world, drones, dt, use_boids=False):
+    """@brief Выполняет шаг поиска по меткам соседних аппаратов.
+
+    @details Исключает клетки, выбранные соседями в радиусе сенсора. Перед движением
+    учитывает отталкивание от соседей и при необходимости силы Boids.
+
+    @param drone Рассматриваемый дрон.
+    @param world Модель среды.
+    @param drones Список дронов.
+    @param dt Шаг модельного времени в секундах.
+    @param use_boids Учитывать правила стайного движения Boids.
+    """
     sr = world.params["sensor"]
     neigh = _neighbors_in_radius(drone, drones, sr, world)
     taken = set()
@@ -255,6 +370,11 @@ def stigmergy(drone, world, drones, dt, use_boids=False):
     W = C.GRID_W
 
     def pick(order):
+        """@brief Ищет ближайшую необследованную клетку без метки соседа.
+
+        @param order Индексы клеток в порядке обхода.
+        @return Индекс клетки или None.
+        """
         # ближайшая (по длине пути) неисследованная клетка, не занятая соседом
         for i in order:
             cx, cy = i % W, i // W
@@ -288,10 +408,26 @@ def stigmergy(drone, world, drones, dt, use_boids=False):
 
 
 def zones(drone, world, drones, dt, use_boids=False):
+    """@brief Выполняет шаг поиска с приоритетом собственного сектора.
+
+    @details Сначала выбирает достижимые необследованные клетки внутри сектора. Когда
+    их не остаётся, продолжает поиск на остальной карте.
+
+    @param drone Рассматриваемый дрон.
+    @param world Модель среды.
+    @param drones Список дронов.
+    @param dt Шаг модельного времени в секундах.
+    @param use_boids Учитывать правила стайного движения Boids.
+    """
     mask = _sector_mask(drone)
     W = C.GRID_W
 
     def pick(order):
+        """@brief Выбирает назначение и обновляет признак поиска в своём секторе.
+
+        @param order Индексы клеток в порядке обхода.
+        @return Индекс выбранной клетки или None.
+        """
         # сначала ближайшая неисследованная клетка своего сектора,
         # если сектор исследован — ближайшая неисследованная вообще
         any_goal = None

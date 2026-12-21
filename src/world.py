@@ -1,3 +1,7 @@
+"""@file
+@brief Геометрия видимости, генерация рельефа и состояние миссии.
+"""
+
 import random
 import math
 import config as C
@@ -6,6 +10,19 @@ _DIRS = ((1, 0), (-1, 0), (0, 1), (0, -1))
 
 
 def ray_blocked(grid, x0, y0, x1, y1, ignore_end=False):
+    """@brief Проверяет пересечение луча с горными клетками.
+
+    @details Для наблюдения поверхности горы можно исключить конечную клетку из
+    проверки.
+
+    @param grid Булева сетка гор.
+    @param x0 Начальная координата X.
+    @param y0 Начальная координата Y.
+    @param x1 Конечная координата X.
+    @param y1 Конечная координата Y.
+    @param ignore_end Пропускать конечную клетку.
+    @return True при наличии препятствия на проверяемом участке.
+    """
     cs = C.CELL_SIZE
     cx = min(C.GRID_W - 1, max(0, int(x0 / cs)))
     cy = min(C.GRID_H - 1, max(0, int(y0 / cs)))
@@ -49,7 +66,14 @@ def ray_blocked(grid, x0, y0, x1, y1, ignore_end=False):
 
 
 class World:
+    """@brief Среда поиска со сведениями о рельефе, целях, покрытии и ходе миссии."""
     def __init__(self, seed=None, params=None, mountain_seed=None):
+        """@brief Создаёт сетки местности, счётчики миссии и генераторы случайных чисел.
+
+        @param seed Начальное значение генератора.
+        @param params Параметры симуляции.
+        @param mountain_seed Начальное значение генератора рельефа.
+        """
         self.params = params or dict(C.DEFAULTS)
         self.rng_scene = random.Random(seed)
         self.rng_fail = random.Random(seed)
@@ -70,22 +94,44 @@ class World:
 
     # ---------------- геометрия ----------------
     def cell_of(self, x, y):
+        """@brief Определяет клетку точки с ограничением по границам карты.
+
+        @param x Координата X в единицах модели.
+        @param y Координата Y в единицах модели.
+        @return Пара индексов столбца и строки.
+        """
         cx = min(C.GRID_W - 1, max(0, int(x / C.CELL_SIZE)))
         cy = min(C.GRID_H - 1, max(0, int(y / C.CELL_SIZE)))
         return cx, cy
 
     def mark_covered(self, x, y):
+        """@brief Регистрирует обследование клетки, содержащей точку.
+
+        @param x Координата X в единицах модели.
+        @param y Координата Y в единицах модели.
+        """
         cx, cy = self.cell_of(x, y)
         self.covered[cy][cx] = True
 
     # ---------------- горы ----------------
     def _near_start(self, cx, cy):
+        """@brief Проверяет близость центра клетки к месту старта.
+
+        @param cx Индекс столбца.
+        @param cy Индекс строки.
+        @return True внутри защищённой области и на её границе.
+        """
         wx, wy = (cx + 0.5) * C.CELL_SIZE, (cy + 0.5) * C.CELL_SIZE
         return math.hypot(wx - C.WORLD_W / 2, wy - C.WORLD_H / 2) <= C.MOUNTAIN_START_CLEAR
 
     def generate_mountains(self, pct):
-        """Горы-«пятна», занимающие pct процентов клеток карты. Свободное
-        пространство всегда остаётся связным."""
+        """@brief Формирует группы гор, сохраняя связность свободной территории.
+
+        @details Исключает окрестность старта и отклоняет изменения, отрезающие
+        свободные клетки от центра.
+
+        @param pct Доля гор в процентах.
+        """
         rng = self.rng_mountains
         W, H = C.GRID_W, C.GRID_H
         goal = round(W * H * pct / 100)
@@ -110,14 +156,26 @@ class World:
         self.has_mountains = bool(self.mountain_cells)
 
     def set_mountains(self, cells):
-        """Готовая раскладка гор (из редактора карты)."""
+        """@brief Восстанавливает рельеф по набору горных клеток.
+
+        @param cells Набор горных клеток.
+        """
         for x, y in cells:
             self.mountains[y][x] = True
         self.mountain_cells = set(cells)
         self.has_mountains = bool(cells)
 
     def set_cell(self, cx, cy, mountain, drones):
-        """Ставит или убирает гору. False, если изменить клетку нельзя."""
+        """@brief Изменяет рельеф и сбрасывает сведения о клетке на общей и личных картах.
+
+        @details Запрещает установку горы в стартовой клетке и под действующим дроном.
+
+        @param cx Индекс столбца.
+        @param cy Индекс строки.
+        @param mountain Новое состояние клетки, True для горы.
+        @param drones Список дронов.
+        @return True при изменении рельефа.
+        """
         if self.mountains[cy][cx] == mountain:
             return False
         if mountain:
@@ -141,7 +199,16 @@ class World:
         return True
 
     def toggle_target(self, x, y, drones):
-        """Убирает цель рядом с (x, y) или ставит новую. True, если что-то изменилось."""
+        """@brief Удаляет первую подходящую по расстоянию цель или добавляет новую.
+
+        @details После удаления корректирует индексы целей в памяти дронов. Добавление
+        требует доступной для наблюдения, необследованной клетки без другой цели.
+
+        @param x Координата X в единицах модели.
+        @param y Координата Y в единицах модели.
+        @param drones Список дронов.
+        @return True при изменении списка целей.
+        """
         for i, t in enumerate(self.targets):
             if math.hypot(t["x"] - x, t["y"] - y) <= C.CELL_SIZE * 0.8:
                 del self.targets[i]
@@ -162,7 +229,12 @@ class World:
         return True
 
     def _try_add(self, cells, limit):
-        """Добавляет не более limit клеток; откатывает, если что-то отрезано."""
+        """@brief Пробует добавить горы и отменяет добавление при потере связности.
+
+        @param cells Набор горных клеток.
+        @param limit Максимальное число добавляемых клеток.
+        @return Число добавленных клеток.
+        """
         grid = self.mountains
         new = [(x, y) for x, y in cells if not grid[y][x]][:limit]
         for x, y in new:
@@ -174,6 +246,11 @@ class World:
         return len(new)
 
     def _random_blob(self, rng):
+        """@brief Подбирает случайную группу горных клеток.
+
+        @param rng Генератор случайных чисел.
+        @return Набор клеток или None при неудачном выборе.
+        """
         W, H = C.GRID_W, C.GRID_H
         center = None
         for _try in range(100):
@@ -201,7 +278,10 @@ class World:
         return cells
 
     def _free_space_connected(self):
-        """Все свободные клетки достижимы от точки старта (4-связность)."""
+        """@brief Проверяет доступность свободных клеток из центра по четырём направлениям.
+
+        @return True, если достижимы все свободные клетки.
+        """
         W, H = C.GRID_W, C.GRID_H
         grid = self.mountains
         total_free = sum(row.count(False) for row in grid)
@@ -218,20 +298,36 @@ class World:
         return len(seen) == total_free
 
     def is_blocked(self, x, y):
-        """Точка (x, y) находится внутри горы."""
+        """@brief Проверяет рельеф в указанной точке.
+
+        @param x Координата X в единицах модели.
+        @param y Координата Y в единицах модели.
+        @return True, если точка находится на горе.
+        """
         cx, cy = self.cell_of(x, y)
         return self.mountains[cy][cx]
 
     def los(self, ax, ay, bx, by):
-        """Прямая видимость/связь между двумя точками (горы перекрывают)."""
+        """@brief Проверяет прямую видимость между точками.
+
+        @param ax Координата X точки наблюдения.
+        @param ay Координата Y точки наблюдения.
+        @param bx Координата X второй точки.
+        @param by Координата Y второй точки.
+        @return True, если горы не перекрывают отрезок.
+        """
         if not self.has_mountains:
             return True
         return not ray_blocked(self.mountains, ax, ay, bx, by)
 
     # ---------------- цели ----------------
     def _exposed(self, cx, cy):
-        """Клетка свободна или горная клетка, граничащая со свободной
-        (то есть её можно увидеть снаружи, а не только из глубины горы)."""
+        """@brief Проверяет доступность клетки для размещения цели.
+
+        @param cx Индекс столбца.
+        @param cy Индекс строки.
+        @return True для свободной клетки или горы на границе свободного пространства.
+        """
         if not self.mountains[cy][cx]:
             return True
         for dx, dy in _DIRS:
@@ -241,6 +337,13 @@ class World:
         return False
 
     def spawn_targets(self, n):
+        """@brief Размещает цели на свободной территории и по краям гор.
+
+        @details Прекращает подбор после достижения заданного количества целей
+        или после 10 000 попыток.
+
+        @param n Число целей.
+        """
         used = set()
         attempts = 0
         while len(self.targets) < n and attempts < 10000:
@@ -254,19 +357,35 @@ class World:
             self.targets.append({"x": x, "y": y, "found": False})
 
     def target_visible(self, ax, ay, tx, ty):
-        """Видимость цели из точки: цель может лежать на горе (видна её грань),
-        но горы на пути к ней закрывают обзор."""
+        """@brief Проверяет видимость объекта с позиции наблюдателя.
+
+        @param ax Координата X точки наблюдения.
+        @param ay Координата Y точки наблюдения.
+        @param tx Координата X конечной точки.
+        @param ty Координата Y конечной точки.
+        @return True, если обзор не перекрыт промежуточными горами.
+        """
         if not self.has_mountains:
             return True
         return not ray_blocked(self.mountains, ax, ay, tx, ty, ignore_end=True)
 
     def cell_covered_at_target(self, t):
+        """@brief Проверяет покрытие клетки объекта.
+
+        @param t Словарь с координатами объекта.
+        @return True, если клетка уже обследована.
+        """
         cx, cy = self.cell_of(t["x"], t["y"])
         return self.covered[cy][cx]
 
     def check_targets(self, drones):
-        """Цель найдена, если расстояние до ближайшей точки её клетки <= sensor
-        и до цели есть прямая видимость (за горами цель не видна)."""
+        """@brief Регистрирует обнаруженные объекты и завершает миссию при нахождении всех целей.
+
+        @details Для действующего дрона проверяет расстояние до ближайшей точки клетки
+        и прямую видимость самого объекта. Пустой список целей не завершает миссию.
+
+        @param drones Список дронов.
+        """
         sr = self.params["sensor"]
         for t in self.targets:
             if t["found"]:
@@ -291,9 +410,20 @@ class World:
             self.finish_reason = "targets"
 
     def any_alive(self, drones):
+        """@brief Проверяет работоспособность роя.
+
+        @param drones Список дронов.
+        @return True, если действует хотя бы один аппарат.
+        """
         return any(d.alive for d in drones)
 
     def target_in_cell(self, cx, cy):
+        """@brief Ищет объект по индексам клетки.
+
+        @param cx Индекс столбца.
+        @param cy Индекс строки.
+        @return Индекс цели в списке или None.
+        """
         for i, t in enumerate(self.targets):
             tcx, tcy = self.cell_of(t["x"], t["y"])
             if tcx == cx and tcy == cy:

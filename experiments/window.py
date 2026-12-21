@@ -1,3 +1,7 @@
+"""@file
+@brief Интерфейс настройки и запуска экспериментов и автотестов.
+"""
+
 # experiments/window.py
 import os
 import random
@@ -33,6 +37,13 @@ SPEC_LABELS = {
 
 
 def _values_from_range(lo, hi, step):
+    """@brief Формирует последовательность значений параметра с заданным шагом.
+
+    @param lo Нижняя граница.
+    @param hi Верхняя граница.
+    @param step Шаг изменения.
+    @return Список значений диапазона.
+    """
     if step <= 0: return [lo]
     if hi < lo: lo, hi = hi, lo
     vals = []
@@ -45,19 +56,29 @@ def _values_from_range(lo, hi, step):
 
 
 class LogicTestResult(unittest.TestResult):
-    """Сохраняет и успешные проверки для показа полного отчёта."""
+    """@brief Результаты unittest со списком успешно выполненных проверок."""
 
     def __init__(self):
+        """@brief Создаёт хранилище успешных проверок."""
         super().__init__()
         self.passed = []
 
     def addSuccess(self, test):
+        """@brief Регистрирует успешную проверку для вывода в отчёте.
+
+        @param test Экземпляр теста.
+        """
         super().addSuccess(test)
         self.passed.append(test)
 
 
 class ExperimentApp:
+    """@brief Окно Tkinter для настройки серий и просмотра результатов проверок."""
     def __init__(self, root):
+        """@brief Задаёт начальные значения полей и открывает меню.
+
+        @param root Главное окно Tkinter.
+        """
         self.root = root
         self.current_out_dir = RESULTS_DIR
         self.root.title("Drone Swarm — эксперименты")
@@ -100,10 +121,12 @@ class ExperimentApp:
         self._show_menu()
 
     def _clear(self):
+        """@brief Удаляет элементы текущего экрана."""
         for w in self.root.winfo_children():
             w.destroy()
 
     def _show_menu(self):
+        """@brief Показывает выбор экспериментов и автотестов."""
         self.state = "menu"
         self._clear()
         self.root.geometry("")
@@ -118,6 +141,7 @@ class ExperimentApp:
             tk.Button(self.root, text=title, width=28, height=2, command=command).pack(padx=40, pady=5)
 
     def _run_logic_tests(self):
+        """@brief Запускает проверки логики и выводит результаты в окне."""
         self.state = "logic"
         self._clear()
         self.root.geometry("760x510")
@@ -136,6 +160,13 @@ class ExperimentApp:
         self.root.update_idletasks()
 
         def row(test, status, tag, details=""):
+            """@brief Добавляет в отчёт название теста, статус и подробности.
+
+            @param test Экземпляр теста.
+            @param status Текст результата.
+            @param tag Стиль строки отчёта.
+            @param details Подробности ошибки.
+            """
             report.insert("end", status + "   ", tag)
             report.insert("end", (test.shortDescription() or str(test)) + "\n")
             if details:
@@ -166,6 +197,10 @@ class ExperimentApp:
             report.config(state="disabled")
 
     def _strat_block(self, parent):
+        """@brief Создаёт элементы выбора стратегий.
+
+        @param parent Родительский контейнер Tkinter.
+        """
         f = tk.LabelFrame(parent, text="Стратегии")
         f.pack(fill="x", pady=6)
         row = tk.Frame(f)
@@ -174,6 +209,10 @@ class ExperimentApp:
             tk.Checkbutton(row, text=s, variable=self.strat_sel[s]).pack(side="left", padx=8)
 
     def _boids_block(self, parent):
+        """@brief Предлагает варианты включения стайного движения.
+
+        @param parent Родительский контейнер Tkinter.
+        """
         f = tk.LabelFrame(parent, text="Boids")
         f.pack(fill="x", pady=6)
         row = tk.Frame(f)
@@ -182,11 +221,25 @@ class ExperimentApp:
             tk.Radiobutton(row, text=mode, value=mode, variable=self.boids_mode).pack(side="left", padx=8)
 
     def _range_row(self, parent, label, lo_var, hi_var, unit="шт"):
+        """@brief Размещает поля нижней и верхней границ диапазона.
+
+        @param parent Родительский контейнер Tkinter.
+        @param label Подпись поля.
+        @param lo_var Переменная нижней границы.
+        @param hi_var Переменная верхней границы.
+        @param unit Единица измерения.
+        """
         row = tk.Frame(parent)
         row.pack(anchor="w", fill="x", pady=3)
         tk.Label(row, text=label, width=20, anchor="w").pack(side="left")
 
         def make_ctrl(var, other_var, is_lo):
+            """@brief Создаёт поле границы и кнопки изменения значения.
+
+            @param var Изменяемое поле.
+            @param other_var Поле противоположной границы.
+            @param is_lo Признак нижней границы.
+            """
             tk.Button(row, text="−", width=2, command=lambda: self._inc_dec(var, other_var, is_lo, -1)).pack(
                 side="left")
             tk.Entry(row, textvariable=var, width=5, justify="center", state="readonly").pack(side="left", padx=2)
@@ -199,6 +252,13 @@ class ExperimentApp:
         tk.Label(row, text=unit, fg="gray").pack(side="left", padx=6)
 
     def _inc_dec(self, var, other_var, is_lo, delta):
+        """@brief Сдвигает границу диапазона с учётом парного поля.
+
+        @param var Изменяемое поле.
+        @param other_var Поле противоположной границы.
+        @param is_lo Признак нижней границы.
+        @param delta Величина изменения.
+        """
         new_v = var.get() + delta
         other_v = other_var.get()
         if is_lo:
@@ -209,6 +269,13 @@ class ExperimentApp:
             var.set(new_v)
 
     def _seed_row(self, parent, label, count_var, mode_var):
+        """@brief Размещает настройки количества и режима выбора начальных значений.
+
+        @param parent Родительский контейнер Tkinter.
+        @param label Подпись поля.
+        @param count_var Поле количества значений.
+        @param mode_var Режим выбора значений.
+        """
         row = tk.Frame(parent)
         row.pack(anchor="w", fill="x", pady=3)
         tk.Label(row, text=label, width=20, anchor="w").pack(side="left")
@@ -220,6 +287,10 @@ class ExperimentApp:
             tk.Radiobutton(row, text=mode, value=mode, variable=mode_var).pack(side="left", padx=6)
 
     def _spec_block(self, parent):
+        """@brief Создаёт поля диапазонов дополнительных параметров модели.
+
+        @param parent Родительский контейнер Tkinter.
+        """
         tk.Frame(parent, height=2, bg="black").pack(fill="x", pady=(10, 4))
         f = tk.LabelFrame(parent, text="Спец. параметры")
         f.pack(fill="x", pady=4)
@@ -232,6 +303,15 @@ class ExperimentApp:
             lo_lim, hi_lim = LIMITS.get(k, (0, 100))
 
             def make_num(var, other_var, is_lo, st=step, lmin=lo_lim, lmax=hi_lim):
+                """@brief Формирует числовое поле с шагом и ограничениями данного параметра.
+
+                @param var Изменяемое поле.
+                @param other_var Поле противоположной границы.
+                @param is_lo Признак нижней границы.
+                @param st Шаг параметра.
+                @param lmin Допустимый минимум.
+                @param lmax Допустимый максимум.
+                """
                 tk.Button(row, text="−", width=2,
                           command=lambda: self._spec_inc_dec(var, other_var, is_lo, -st, lmin, lmax)).pack(side="left")
                 tk.Entry(row, textvariable=var, width=6, justify="center", state="readonly").pack(side="left", padx=2)
@@ -245,6 +325,15 @@ class ExperimentApp:
             tk.Label(row, text=f"[{lo_lim}..{hi_lim}]", fg="gray").pack(side="left", padx=6)
 
     def _spec_inc_dec(self, var, other_var, is_lo, delta, min_lim, max_lim):
+        """@brief Изменяет границу параметра в допустимых пределах.
+
+        @param var Изменяемое поле.
+        @param other_var Поле противоположной границы.
+        @param is_lo Признак нижней границы.
+        @param delta Величина изменения.
+        @param min_lim Нижний предел.
+        @param max_lim Верхний предел.
+        """
         new_v = round(var.get() + delta, 4)
         other_v = other_var.get()
         if is_lo:
@@ -254,6 +343,10 @@ class ExperimentApp:
         var.set(new_v)
 
     def _count_combinations(self):
+        """@brief Подсчитывает объём серии по выбранным настройкам.
+
+        @return Число комбинаций или ноль при ошибке ввода.
+        """
         try:
             strategies = [s for s in STRATEGY_ORDER if self.strat_sel[s].get()]
             if not strategies: return 0
@@ -276,6 +369,7 @@ class ExperimentApp:
             return 0
 
     def _show_metrics(self):
+        """@brief Открывает форму настройки теста метрик."""
         self.state = "metrics"
         self._clear()
         self.root.geometry("650x800")
@@ -293,7 +387,12 @@ class ExperimentApp:
 
         var = tk.StringVar()
 
-        def update_lbl(*_): var.set(f"Комбинаций: {self._count_combinations()}")
+        def update_lbl(*_):
+            """@brief Обновляет оценку числа запусков при изменении настроек.
+
+            @param _ Служебные аргументы Tkinter.
+            """
+            var.set(f"Комбинаций: {self._count_combinations()}")
 
         var.set(f"Комбинаций: {self._count_combinations()}")
 
@@ -309,6 +408,7 @@ class ExperimentApp:
         tk.Button(footer, text="Запустить", width=14, command=self._start_metrics).pack(side="right", padx=4)
 
     def _start_metrics(self):
+        """@brief Готовит матрицу запусков и запускает тест метрик."""
         strategies = [s for s in STRATEGY_ORDER if self.strat_sel[s].get()]
         if not strategies:
             messagebox.showwarning("Нет стратегий", "Выбери хотя бы одну стратегию.")
@@ -363,6 +463,7 @@ class ExperimentApp:
         self._start_run(matrix, raw_path, is_scale=False)
 
     def _show_scale(self):
+        """@brief Открывает параметры теста масштабируемости."""
         self.state = "scale"
         self._clear()
         self.root.geometry("400x250")
@@ -382,6 +483,7 @@ class ExperimentApp:
         tk.Button(footer, text="Запустить", width=14, command=self._start_scale).pack(side="right", padx=4)
 
     def _choose_lag_path(self):
+        """@brief Предлагает выбрать путь сохранения графика масштабируемости."""
         try:
             p = filedialog.asksaveasfilename(defaultextension=".png", filetypes=[("PNG", "*.png")],
                                              initialdir=RESULTS_DIR, initialfile="fig_lag.png")
@@ -390,6 +492,7 @@ class ExperimentApp:
             pass
 
     def _start_scale(self):
+        """@brief Формирует серию для оценки зависимости времени расчёта от размера роя."""
         nd_vals = list(range(3, 16))
         matrix = []
         for n in nd_vals:
@@ -405,6 +508,12 @@ class ExperimentApp:
         self._start_run(matrix, raw_path, is_scale=True)
 
     def _start_run(self, matrix, raw_path, is_scale):
+        """@brief Запускает серию в фоновом потоке и открывает индикатор выполнения.
+
+        @param matrix Список конфигураций запуска.
+        @param raw_path Путь к CSV отдельных запусков.
+        @param is_scale Признак теста масштабируемости.
+        """
         self.current_raw_path = raw_path
         self.stop_flag.clear()
         self.progress_done = 0
@@ -427,11 +536,18 @@ class ExperimentApp:
         tk.Button(footer, text="Стоп", width=14, command=lambda: self.stop_flag.set()).pack()
 
         def cb(done, total, params):
+            """@brief Сохраняет число завершённых запусков и описание текущей конфигурации.
+
+            @param done Число выполненных запусков.
+            @param total Общее число запусков.
+            @param params Параметры симуляции.
+            """
             self.progress_done = done
             self.progress_total = total
             self.progress_current = f"{params['strategy']} boids={params['use_boids']} N={params['n_drones']} seed_t={params['seed_targets']}"
 
         def work():
+            """@brief Выполняет серию и передаёт признак завершения или ошибку интерфейсу."""
             try:
                 run_batch(matrix, raw_path, cb, lambda: self.stop_flag.is_set())
                 self.progress_done = self.progress_total
@@ -445,6 +561,10 @@ class ExperimentApp:
         self._poll_progress(is_scale)
 
     def _poll_progress(self, is_scale):
+        """@brief Обновляет индикатор и планирует следующий опрос фонового потока.
+
+        @param is_scale Признак теста масштабируемости.
+        """
         if self.state != "progress" and getattr(self, "pb", None) is None: return
         pct = (self.progress_done / self.progress_total * 100) if self.progress_total else 0
         self.pb["value"] = pct
@@ -457,6 +577,10 @@ class ExperimentApp:
         self.root.after(100, lambda: self._poll_progress(is_scale))
 
     def _post_progress(self, is_scale):
+        """@brief Обрабатывает результаты серии, строит графики и показывает итог или ошибку.
+
+        @param is_scale Признак теста масштабируемости.
+        """
         if self.progress_error is None:
             try:
                 if is_scale:
@@ -490,6 +614,7 @@ class ExperimentApp:
 
 
 def run_window():
+    """@brief Создаёт главное окно экспериментов и запускает цикл обработки событий."""
     root = tk.Tk()
     app = ExperimentApp(root)
     root.mainloop()

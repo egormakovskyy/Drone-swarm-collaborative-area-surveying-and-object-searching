@@ -1,12 +1,25 @@
+"""@file
+@brief Локальная память дрона и наблюдение за местностью.
+"""
+
 import math
 import config as C
 from world import ray_blocked
 
 
 class Drone:
+    """@brief Поисковый дрон с собственной картой, сенсором и планом движения."""
     _next_id = 0
 
     def __init__(self, x, y, rng, sector_angle=None, sector_span=None):
+        """@brief Задаёт стартовую точку, случайный курс и сектор, создаёт пустые карты.
+
+        @param x Координата X в единицах модели.
+        @param y Координата Y в единицах модели.
+        @param rng Генератор случайных чисел.
+        @param sector_angle Направление центра сектора в радианах.
+        @param sector_span Угловая ширина сектора в радианах.
+        """
         self.id = Drone._next_id
         Drone._next_id += 1
         self.x = x
@@ -36,8 +49,14 @@ class Drone:
         self.in_zone = True
 
     def visible_cells(self, world):
-        """Клетки, центр которых виден дрону: в радиусе сенсора и без гор на луче.
-        Сама гора видна (её «передняя грань»), то, что за ней, — нет."""
+        """@brief Определяет клетки, видимые сенсору.
+
+        @details Центр клетки должен лежать внутри круга обзора или на его границе.
+        Первая гора на луче видна и закрывает клетки за ней.
+
+        @param world Модель среды.
+        @return Список пар индексов (cx, cy).
+        """
         sr = world.params["sensor"]
         r_cells = int(math.ceil(sr / C.CELL_SIZE))
         cx0, cy0 = world.cell_of(self.x, self.y)
@@ -58,7 +77,13 @@ class Drone:
         return out
 
     def sense(self, world):
-        """Заполняет личную карту и world.covered, помечает известные цели и горы."""
+        """@brief Обновляет личную карту, общее покрытие и сведения о целях.
+
+        @details Для записи координат цели проверяет расстояние до самого объекта и
+        прямую видимость. Для покрытия учитывает центр клетки.
+
+        @param world Модель среды.
+        """
         for cx, cy in self.visible_cells(world):
             self.map[cy][cx] = True
             if world.mountains[cy][cx]:
@@ -75,12 +100,21 @@ class Drone:
                 self.known_targets[i] = (t["x"], t["y"])
 
     def _learn_mountain(self, cx, cy):
+        """@brief Запоминает новую гору и увеличивает версию карты для пересчёта маршрута.
+
+        @param cx Индекс столбца.
+        @param cy Индекс строки.
+        """
         if not self.mtn[cy][cx]:
             self.mtn[cy][cx] = True
             self.mtn_cells.add((cx, cy))
             self.map_version += 1
 
     def merge_map(self, other_map):
+        """@brief Добавляет обследованные соседом клетки к собственной карте.
+
+        @param other_map Сетка обследованных соседом клеток.
+        """
         for cy in range(C.GRID_H):
             row = self.map[cy]
             orow = other_map[cy]
@@ -89,6 +123,10 @@ class Drone:
                     row[cx] = True
 
     def merge_mountains(self, other_cells):
+        """@brief Переносит новые горы на карту и при изменении повышает её версию.
+
+        @param other_cells Горные клетки на карте соседа.
+        """
         changed = False
         for cx, cy in other_cells:
             if not self.mtn[cy][cx]:
@@ -100,6 +138,10 @@ class Drone:
             self.map_version += 1
 
     def merge_targets(self, other_known):
+        """@brief Пополняет словарь известных целей, сохраняя уже записанные координаты.
+
+        @param other_known Словарь координат целей соседа по индексам.
+        """
         for k, v in other_known.items():
             if k not in self.known_targets:
                 self.known_targets[k] = v

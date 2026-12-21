@@ -1,3 +1,7 @@
+"""@file
+@brief Геометрия окна и отрисовка карты в Pygame.
+"""
+
 import math
 from collections import deque
 from functools import lru_cache
@@ -21,7 +25,12 @@ MIN_SIZE = (1184, 720)
 
 
 class Layout:
+    """@brief Размещение панелей и преобразование координат карты."""
     def __init__(self, size):
+        """@brief Вычисляет размеры и положение карты и панелей.
+
+        @param size Размер области в пикселях.
+        """
         width, height = size
         self.size = size
         self.help = pygame.Rect(16, height - 56, width - 32, 46)
@@ -44,18 +53,35 @@ class Layout:
         )
 
     def world_to_map(self, x, y):
+        """@brief Переводит модельные координаты в пиксели относительно начала карты.
+
+        @param x Координата X в единицах модели.
+        @param y Координата Y в единицах модели.
+        @return Пара целых координат на карте.
+        """
         return (
             round(x * self.map.width / C.WORLD_W),
             round(y * self.map.height / C.WORLD_H),
         )
 
     def screen_to_world(self, pos):
+        """@brief Переводит позицию в окне в координаты модели.
+
+        @param pos Позиция в пикселях.
+        @return Пара координат в условных единицах.
+        """
         return (
             (pos[0] - self.map.x) * C.WORLD_W / self.map.width,
             (pos[1] - self.map.y) * C.WORLD_H / self.map.height,
         )
 
     def cell_rect(self, cx, cy):
+        """@brief Определяет границы клетки на карте.
+
+        @param cx Индекс столбца.
+        @param cy Индекс строки.
+        @return Прямоугольник Pygame в пикселях.
+        """
         x, y = self.world_to_map(cx * C.CELL_SIZE, cy * C.CELL_SIZE)
         end_x, end_y = self.world_to_map(
             (cx + 1) * C.CELL_SIZE, (cy + 1) * C.CELL_SIZE
@@ -63,6 +89,14 @@ class Layout:
         return pygame.Rect(x, y, end_x - x, end_y - y)
 
     def drone_at(self, pos, drones, selected=None, *, include_failed=False):
+        """@brief Ищет дрон рядом с указателем.
+
+        @param pos Позиция в пикселях.
+        @param drones Список дронов.
+        @param selected Выбранный дрон или None.
+        @param include_failed Учитывать выбывшие аппараты.
+        @return Дрон в пределах 16 пикселей или None.
+        """
         x, y = pos[0] - self.map.x, pos[1] - self.map.y
         nearby = []
         for drone in drones:
@@ -80,7 +114,9 @@ class Layout:
 
 
 class Fonts:
+    """@brief Набор шрифтов для заголовков, подписей и показателей."""
     def __init__(self):
+        """@brief Подготавливает шрифты разных размеров."""
         family = "segoeui,dejavusans,arial"
         self.small = pygame.font.SysFont(family, 12)
         self.body = pygame.font.SysFont(family, 14)
@@ -91,9 +127,10 @@ class Fonts:
 
 
 class Window:
-    """Draw at the window resolution or scale to fit a small window."""
+    """@brief Окно симулятора с масштабированием для небольших экранов."""
 
     def __init__(self):
+        """@brief Создаёт окно и настраивает начальную область вывода."""
         pygame.init()
         width, height = pygame.display.get_desktop_sizes()[0]
         self.windowed_size = (
@@ -111,6 +148,10 @@ class Window:
         self.refresh()
 
     def refresh(self):
+        """@brief Согласует область отрисовки с размером окна.
+
+        @return Признак изменения компоновки.
+        """
         display = pygame.display.get_surface()
         width, height = display.get_size()
         canvas_size = (max(width, MIN_SIZE[0]), max(height, MIN_SIZE[1]))
@@ -136,6 +177,7 @@ class Window:
         return changed
 
     def toggle_fullscreen(self):
+        """@brief Переключает оконный и полноэкранный режимы."""
         if not self.fullscreen:
             self.windowed_size = self.display.get_size()
             pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
@@ -145,6 +187,11 @@ class Window:
         self.refresh()
 
     def position(self, pointer):
+        """@brief Учитывает масштаб и смещение области вывода при обработке мыши.
+
+        @param pointer Координаты мыши в окне.
+        @return Позиция указателя на рабочей поверхности интерфейса.
+        """
         x, y = pointer
         return (
             (x - self.output.x) * self.layout.size[0] // self.output.width,
@@ -152,6 +199,7 @@ class Window:
         )
 
     def present(self):
+        """@brief Выводит готовый кадр на экран с учётом масштаба."""
         if self.canvas is not self.display:
             self.display.fill(CANVAS)
             self.display.blit(
@@ -163,42 +211,95 @@ class Window:
 
 @lru_cache(maxsize=1024)
 def _text_image(font, value, color):
+    """@brief Создаёт и кэширует изображение надписи.
+
+    @param font Шрифт надписи.
+    @param value Отображаемое значение.
+    @param color Цвет текста.
+    @return Поверхность Pygame с текстом.
+    """
     return font.render(value, True, color)
 
 
 def label(surface, font, value, pos, color=TEXT, anchor="topleft"):
+    """@brief Размещает надпись по заданной точке привязки.
+
+    @param surface Поверхность для рисования.
+    @param font Шрифт надписи.
+    @param value Отображаемое значение.
+    @param pos Позиция в пикселях.
+    @param color Цвет текста.
+    @param anchor Точка привязки прямоугольника текста.
+    """
     image = _text_image(font, str(value), color)
     surface.blit(image, image.get_rect(**{anchor: pos}))
 
 
 def panel(surface, rect, fill=PANEL, radius=12):
+    """@brief Рисует панель со скруглёнными углами.
+
+    @param surface Поверхность для рисования.
+    @param rect Границы элемента в пикселях.
+    @param fill Цвет заливки.
+    @param radius Радиус скругления в пикселях.
+    """
     pygame.draw.rect(surface, fill, rect, border_radius=radius)
     pygame.draw.rect(surface, BORDER, rect, width=1, border_radius=radius)
 
 
 def clock_text(seconds):
+    """@brief Форматирует время миссии.
+
+    @param seconds Модельное время в секундах.
+    @return Строка минут и секунд в формате ММ:СС.
+    """
     minutes, seconds = divmod(int(seconds + 1e-7), 60)
     return f"{minutes:02}:{seconds:02}"
 
 
 def drone_name(drone):
+    """@brief Формирует обозначение дрона для интерфейса.
+
+    @param drone Рассматриваемый дрон.
+    @return Номер с префиксом D- и нумерацией от единицы.
+    """
     return f"D-{drone.id + 1:02}"
 
 
 def map_counts(world):
+    """@brief Подсчитывает покрытие свободной территории.
+
+    @param world Модель среды.
+    @return Число обследованных и общее число свободных клеток.
+    """
     covered = sum(sum(row) for row in world.covered)
     free = C.GRID_W * C.GRID_H - len(world.mountain_cells)
     return covered, free
 
 
 def connected(a, b, world, radius):
+    """@brief Проверяет расстояние и прямую видимость между аппаратами.
+
+    @param a Первый аппарат.
+    @param b Второй аппарат.
+    @param world Модель среды.
+    @param radius Радиус связи в единицах модели.
+    @return True, если пара находится в зоне связи.
+    """
     return math.hypot(a.x - b.x, a.y - b.y) <= radius and world.los(
         a.x, a.y, b.x, b.y
     )
 
 
 def visible_drones(drones, view, world, radius):
-    """Use the same drones for drawing and picking on the current map."""
+    """@brief Определяет доступные для отображения и выбора аппараты.
+
+    @param drones Список дронов.
+    @param view Дрон для локального просмотра или None для общей карты.
+    @param world Модель среды.
+    @param radius Радиус связи в единицах модели.
+    @return Весь рой на общей карте или наблюдатель и доступные ему активные соседи.
+    """
     if view is None:
         return drones
     return [
@@ -208,13 +309,20 @@ def visible_drones(drones, view, world, radius):
 
 
 def _adjacent(cx, cy):
+    """@brief Перечисляет соседей клетки по сторонам.
+
+    @param cx Индекс столбца.
+    @param cy Индекс строки.
+    @return Четыре пары индексов без проверки границ карты.
+    """
     return ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1))
 
 
 class Terrain:
-    """Cache the terrain for a particular obstacle grid and map seed."""
+    """@brief Кэш изображений рельефа для заданного расположения гор."""
 
     def __init__(self):
+        """@brief Подготавливает текстуры и кэш местности."""
         path = Path(__file__).with_name("assets") / "terrain.jpg"
         atlas = pygame.image.load(path).convert()
         half = atlas.get_width() // 2
@@ -223,6 +331,10 @@ class Terrain:
         self.rock_texture = atlas.subsurface((half, 0, half, height))
 
     def resize(self, size):
+        """@brief Адаптирует изображение рельефа к размеру карты.
+
+        @param size Размер области в пикселях.
+        """
         self.size = size
         self.grass = pygame.transform.smoothscale(self.grass_texture, size)
         self.rock = pygame.transform.smoothscale(self.rock_texture, size)
@@ -231,6 +343,12 @@ class Terrain:
         self._cached = None
 
     def draw(self, cells, seed):
+        """@brief Формирует фон карты или использует сохранённое изображение.
+
+        @param cells Набор горных клеток.
+        @param seed Начальное значение генератора.
+        @return Поверхность с рельефом.
+        """
         key = (frozenset(cells), seed)
         if key == self._key:
             return self._cached
@@ -254,6 +372,11 @@ class Terrain:
         return terrain
 
     def _shaded_rock(self, cells):
+        """@brief Накладывает затенение на горные участки.
+
+        @param cells Набор горных клеток.
+        @return Изображение скал с учётом соседних клеток.
+        """
         # Give connected mountains a ridge based on their outer edge.
         depth = {
             cell: 1
@@ -286,7 +409,12 @@ class Terrain:
 
 
 def _rotor_frame(phase, active):
-    """Draw a drone facing east with individually animated rotors."""
+    """@brief Рисует ориентированный вправо дрон с заданной фазой вращения винтов.
+
+    @param phase Фаза вращения винтов.
+    @param active Признак активного состояния.
+    @return Кадр размером 34 на 34 пикселя.
+    """
     surface = pygame.Surface((76, 76), pygame.SRCALPHA)
     rotors = ((17, 17), (59, 17), (17, 59), (59, 59))
     shell = (229, 241, 235) if active else (146, 150, 145)
@@ -310,7 +438,13 @@ def _rotor_frame(phase, active):
 
 
 class MapRenderer:
+    """@brief Отрисовка общей карты и карты отдельного аппарата."""
     def __init__(self, fonts, layout):
+        """@brief Подготавливает графические ресурсы карты.
+
+        @param fonts Набор шрифтов.
+        @param layout Компоновка окна.
+        """
         self.fonts = fonts
         self.terrain = Terrain()
         self.layout = None
@@ -319,6 +453,10 @@ class MapRenderer:
         self.reflow(layout)
 
     def reflow(self, layout):
+        """@brief Обновляет поверхности карты после изменения компоновки.
+
+        @param layout Компоновка окна.
+        """
         size = layout.map.size
         if self.layout is None or size != self.layout.map.size:
             self.surface = pygame.Surface(size).convert()
@@ -337,6 +475,17 @@ class MapRenderer:
         layers=None,
         edit_cell=None,
     ):
+        """@brief Собирает выбранные слои карты и выводит их на экран.
+
+        @param screen Поверхность вывода.
+        @param world Модель среды.
+        @param drones Список дронов.
+        @param params Параметры симуляции.
+        @param selected Выбранный дрон или None.
+        @param view Дрон для локального просмотра или None для общей карты.
+        @param layers Настройки видимости слоёв.
+        @param edit_cell Клетка под указателем при редактировании.
+        """
         layers = layers or {}
         canvas = self.surface
         canvas.blit(
@@ -377,6 +526,10 @@ class MapRenderer:
         pygame.draw.rect(screen, BORDER, self.layout.map, width=1)
 
     def _coverage(self, world):
+        """@brief Отмечает территорию, обследованную всем роем.
+
+        @param world Модель среды.
+        """
         self.layer.fill((0, 0, 0, 0))
         for cy, row in enumerate(world.covered):
             for cx, surveyed in enumerate(row):
@@ -389,6 +542,12 @@ class MapRenderer:
         self.surface.blit(self.layer, (0, 0))
 
     def _local_coverage(self, drone, world, strategy):
+        """@brief Отображает покрытие по сведениям конкретного дрона.
+
+        @param drone Рассматриваемый дрон.
+        @param world Модель среды.
+        @param strategy Стратегия поиска.
+        """
         if strategy == "random":
             cells = drone.visible_cells(world)
         else:
@@ -409,6 +568,7 @@ class MapRenderer:
         self.surface.blit(self.layer, (0, 0))
 
     def _grid(self):
+        """@brief Наносит границы клеток на карту."""
         self.layer.fill((0, 0, 0, 0))
         map_width, map_height = self.layout.map.size
         for col in range(1, C.GRID_W):
@@ -424,6 +584,11 @@ class MapRenderer:
         self.surface.blit(self.layer, (0, 0))
 
     def _sector(self, selected, drones):
+        """@brief Рисует границы поисковых секторов.
+
+        @param selected Выбранный дрон или None.
+        @param drones Список дронов.
+        """
         self.layer.fill((0, 0, 0, 0))
         center = pygame.Vector2(
             self.layout.map.width / 2, self.layout.map.height / 2
@@ -444,6 +609,12 @@ class MapRenderer:
         self.surface.blit(self.layer, (0, 0))
 
     def _links(self, visible, world, radius):
+        """@brief Соединяет линиями видимые пары в пределах связи.
+
+        @param visible Отображаемые аппараты.
+        @param world Модель среды.
+        @param radius Радиус связи в единицах модели.
+        """
         active = [d for d in visible if d.alive]
         self.layer.fill((0, 0, 0, 0))
         for next_index, a in enumerate(active, start=1):
@@ -458,6 +629,11 @@ class MapRenderer:
         self.surface.blit(self.layer, (0, 0))
 
     def _targets(self, world, view):
+        """@brief Отмечает объекты с учётом выбранной карты и состояния поиска.
+
+        @param world Модель среды.
+        @param view Дрон для локального просмотра или None для общей карты.
+        """
         if view is None:
             targets = ((t["x"], t["y"], t["found"]) for t in world.targets)
         else:
@@ -479,6 +655,12 @@ class MapRenderer:
             pygame.draw.circle(self.surface, color, (px, py - 1), 2)
 
     def _drones(self, drones, seconds, selected):
+        """@brief Рисует аппараты, их номера и выделение выбранного дрона.
+
+        @param drones Список дронов.
+        @param seconds Модельное время в секундах.
+        @param selected Выбранный дрон или None.
+        """
         label_rects = []
         order = sorted(drones, key=lambda d: (d is selected, d.alive))
         # The simulation starts every drone in the same position.

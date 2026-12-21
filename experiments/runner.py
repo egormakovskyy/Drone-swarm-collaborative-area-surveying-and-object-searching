@@ -1,3 +1,7 @@
+"""@file
+@brief Формирование серий запусков и запись статистики в CSV.
+"""
+
 # experiments/runner.py
 import csv
 import os
@@ -27,6 +31,11 @@ SUMMARY_HEADER = [
 
 
 def build_matrix(opts):
+    """@brief Перебирает сочетания настроек, стратегий и начальных значений генераторов.
+
+    @param opts Диапазоны настроек и варианты запуска.
+    @return Список словарей параметров отдельных запусков.
+    """
     strategies = opts["strategies"]
     boids_modes = opts["boids_modes"]
     n_drones_vals = opts["n_drones_values"]
@@ -53,6 +62,20 @@ def build_matrix(opts):
 
 
 def _cartesian(spec_values, keys, accum, out, strat, boids, n, t, pct, seeds_t, seeds_m):
+    """@brief Рекурсивно дополняет список запусков комбинациями параметров и пар начальных значений.
+
+    @param spec_values Варианты значений дополнительных параметров.
+    @param keys Оставшиеся ключи для перебора.
+    @param accum Текущее сочетание настроек.
+    @param out Пополняемый список конфигураций.
+    @param strat Название стратегии.
+    @param boids Режим стайного движения.
+    @param n Число дронов.
+    @param t Число целей.
+    @param pct Доля гор в процентах.
+    @param seeds_t Начальные значения для целей.
+    @param seeds_m Начальные значения для гор.
+    """
     if not keys:
         # берем декартово произведение сидов гор и сидов целей
         for st in seeds_t:
@@ -77,6 +100,17 @@ def _cartesian(spec_values, keys, accum, out, strat, boids, n, t, pct, seeds_t, 
 
 
 def run_batch(matrix, out_raw, progress_cb, stop_flag):
+    """@brief Выполняет серию и сохраняет каждую завершённую запись в CSV.
+
+    @details Проверяет запрос остановки перед очередным запуском. После записи
+    результата уведомляет интерфейс о ходе серии.
+
+    @param matrix Список конфигураций запуска.
+    @param out_raw Путь для записи исходных результатов.
+    @param progress_cb Обработчик прогресса после каждого запуска.
+    @param stop_flag Функция проверки запроса остановки.
+    @return Число выполненных запусков.
+    """
     os.makedirs(os.path.dirname(out_raw) or ".", exist_ok=True)
     total = len(matrix)
 
@@ -105,6 +139,14 @@ def run_batch(matrix, out_raw, progress_cb, stop_flag):
 
 
 def make_summary(raw_path, out_summary):
+    """@brief Группирует результаты и записывает средние и стандартные отклонения.
+
+    @details Группы определяются стратегией, режимом Boids, числом дронов и целей и
+    долей гор. При расчёте модельного времени исключаются остановки по лимиту.
+
+    @param raw_path Путь к CSV отдельных запусков.
+    @param out_summary Путь для записи сводной таблицы.
+    """
     rows = []
     with open(raw_path, "r", encoding="utf-8") as f:
         r = csv.DictReader(f)
@@ -129,6 +171,11 @@ def make_summary(raw_path, out_summary):
             wall_vals = [float(x["wall_time"]) for x in items]
 
             def ms(vals):
+                """@brief Форматирует среднее и стандартное отклонение генеральной совокупности.
+
+                @param vals Выборка числовых значений.
+                @return Две строки с шестью знаками после запятой или две пустые строки без данных.
+                """
                 if not vals:
                     return ("", "")
                 m = statistics.mean(vals)

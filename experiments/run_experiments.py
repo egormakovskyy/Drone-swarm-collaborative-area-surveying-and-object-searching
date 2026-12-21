@@ -1,3 +1,7 @@
+"""@file
+@brief Точка входа в меню экспериментов.
+"""
+
 # experiments/run_experiments.py
 import sys
 import os
@@ -10,6 +14,7 @@ from experiments.window import run_window
 from experiments.dt_test import run_dt_test
 
 def main():
+    """@brief Открывает меню или запускает сравнение шагов времени при передаче флага --dt-test."""
     if "--dt-test" in sys.argv:
         run_dt_test()
         return

@@ -1,3 +1,7 @@
+"""@file
+@brief Построение графиков по исходным и сводным таблицам CSV.
+"""
+
 # experiments/make_plots.py
 import csv
 import os
@@ -14,6 +18,11 @@ METRICS = [
 
 
 def load_summary(path):
+    """@brief Читает сводную таблицу в кодировке UTF-8.
+
+    @param path Путь к сводному CSV.
+    @return Список словарей по строкам или пустой список при отсутствии файла.
+    """
     if not os.path.exists(path):
         return []
     with open(path, "r", encoding="utf-8") as f:
@@ -21,11 +30,23 @@ def load_summary(path):
 
 
 def _label(strat, boids):
+    """@brief Формирует подпись серии для легенды.
+
+    @param strat Название стратегии.
+    @param boids Режим стайного движения.
+    @return Название стратегии с отметкой Boids при включённом режиме.
+    """
     b = " +boids" if boids.lower() in ("true", "1") else ""
     return f"{strat}{b}"
 
 
 def plot_metrics(summary_path, out_dir, mountain_pct=None):
+    """@brief Строит графики показателей по уровням гористости.
+
+    @param summary_path Путь к сводному CSV.
+    @param out_dir Каталог графиков.
+    @param mountain_pct Доля гор в процентах или None для всех уровней.
+    """
     rows = load_summary(summary_path)
     if not rows:
         return
@@ -48,6 +69,13 @@ def plot_metrics(summary_path, out_dir, mountain_pct=None):
 
 
 def _plot_metrics_for_pct(pct, rows, out_dir, suffix):
+    """@brief Сохраняет графики зависимости метрик от численности роя для одного уровня гористости.
+
+    @param pct Доля гор в процентах.
+    @param rows Строки сводной таблицы.
+    @param out_dir Каталог графиков.
+    @param suffix Суффикс имени графика.
+    """
     # группируем по (strategy, boids, n_drones) и усредняем по n_targets
     groups = {}
     for r in rows:
@@ -97,6 +125,11 @@ def _plot_metrics_for_pct(pct, rows, out_dir, suffix):
 
 
 def plot_lag(raw_path, out_path):
+    """@brief Строит зависимость отношения фактического времени к модельному от числа дронов.
+
+    @param raw_path Путь к CSV отдельных запусков.
+    @param out_path Путь для сохранения графика.
+    """
     if not os.path.exists(raw_path):
         return
     with open(raw_path, "r", encoding="utf-8") as f:
@@ -133,6 +166,12 @@ def plot_lag(raw_path, out_path):
 
 
 def plot_resilience(summary_path, out_dir):
+    """@brief Сравнивает среднее время симуляции при разной доле гор.
+
+    @param summary_path Путь к сводному CSV.
+    @param out_dir Каталог графиков.
+    @return True при сохранении графика, False при недостатке уровней гористости.
+    """
     rows = load_summary(summary_path)
     if not rows:
         return False

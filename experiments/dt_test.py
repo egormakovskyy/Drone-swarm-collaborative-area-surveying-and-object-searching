@@ -1,3 +1,7 @@
+"""@file
+@brief Оценка влияния шага времени на результаты симуляции.
+"""
+
 # experiments/dt_test.py
 from src import config as C
 from src.sim import run_headless
@@ -14,6 +18,7 @@ METRICS = ["sim_time", "coverage_pct", "alive_frac"]
 
 
 def run_dt_test():
+    """@brief Сравнивает время, покрытие и долю действующих дронов при шагах 1/30 и 1/60 с."""
     print("Сравнение dt=1/30 vs dt=1/60\n")
     print(f"{'case':<40}{'metric':<14}{'1/30':>10}{'1/60':>10}{'rel.err%':>12}")
     print("-" * 88)

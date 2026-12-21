@@ -1,3 +1,7 @@
+"""@file
+@brief Выполнение отдельного запуска серии экспериментов без отрисовки.
+"""
+
 # experiments/sim.py
 import math
 import random
@@ -8,6 +12,11 @@ from strategies import STRATEGIES
 
 
 def _parse_seed(s):
+    """@brief Преобразует начальное значение генератора в число.
+
+    @param s Текстовое значение.
+    @return Целое число или None для автоматического выбора.
+    """
     if s == "" or s is None:
         return None
     try:
@@ -17,6 +26,13 @@ def _parse_seed(s):
 
 
 def build_scene(applied_params, seed_targets=None, seed_mountains=None):
+    """@brief Формирует сцену с приоритетом явно переданных начальных значений генераторов.
+
+    @param applied_params Применённые настройки симуляции.
+    @param seed_targets Начальное значение генератора целей.
+    @param seed_mountains Начальное значение генератора гор.
+    @return Пара из среды и списка дронов.
+    """
     Drone._next_id = 0
 
     # Используем переданные сиды, если они есть (для детерминизма в экспериментах)
@@ -42,7 +58,16 @@ def build_scene(applied_params, seed_targets=None, seed_mountains=None):
 
 
 def run_headless(params, dt=C.DT):
-    """Один прогон без отрисовки."""
+    """@brief Выполняет один эксперимент без графического интерфейса.
+
+    @details Проверяет отказы, обновляет положение и наблюдения дронов, в режиме zones
+    проводит обмен картами. Останавливает расчёт при завершении миссии или исчерпании
+    лимита времени.
+
+    @param params Параметры симуляции.
+    @param dt Шаг модельного времени в секундах.
+    @return Словарь параметров, причины завершения и измеренных показателей.
+    """
     world, drones = build_scene(params)
     strategy_fn = STRATEGIES[params["strategy"]]
     comm_timer = 0.0

@@ -1,0 +1,18 @@
+PROJECT_NAME           = "Рой дронов: совместное обследование территории и поиск объектов"
+OUTPUT_LANGUAGE        = Russian
+OUTPUT_DIRECTORY       = build/doxygen
+INPUT                  = src experiments tests docs/index.dox
+FILE_PATTERNS          = *.py *.dox
+RECURSIVE              = YES
+PYTHON_DOCSTRING       = NO
+JAVADOC_AUTOBRIEF      = YES
+EXTRACT_PRIVATE        = YES
+EXTRACT_STATIC         = YES
+EXTRACT_ALL            = YES
+WARN_IF_DOC_ERROR      = YES
+GENERATE_HTML          = YES
+GENERATE_LATEX         = NO
+HAVE_DOT               = NO
+QUIET                  = YES
+SOURCE_BROWSER         = YES
+

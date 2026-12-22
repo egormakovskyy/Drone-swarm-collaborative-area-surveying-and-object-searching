@@ -14,9 +14,9 @@ from tkinter.scrolledtext import ScrolledText
 
 from src.config import EXPERIMENT_PARAMS, LIMITS, DEFAULTS, STRATEGY_ORDER
 from experiments.runner import build_matrix, run_batch, make_summary
-from experiments.make_plots import plot_metrics, plot_lag, plot_resilience
+from experiments.make_plots import plot_metrics, plot_lag, plot_lag_gui, plot_resilience
 
-RESULTS_DIR = "results"
+RESULTS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "results"))
 TESTS_DIR = Path(__file__).resolve().parents[1] / "tests"
 SPEC_STEPS = {
     "speed": 1.0,
@@ -37,48 +37,32 @@ SPEC_LABELS = {
 
 
 def _values_from_range(lo, hi, step):
-    """@brief Формирует последовательность значений параметра с заданным шагом.
-
-    @param lo Нижняя граница.
-    @param hi Верхняя граница.
-    @param step Шаг изменения.
-    @return Список значений диапазона.
-    """
-    if step <= 0: return [lo]
-    if hi < lo: lo, hi = hi, lo
+    if step <= 0:
+        return [lo]
+    if hi < lo:
+        lo, hi = hi, lo
     vals = []
     v = lo
     for _ in range(10000):
-        if v > hi + 1e-9: break
+        if v > hi + 1e-9:
+            break
         vals.append(round(v, 6))
         v += step
     return vals or [lo]
 
 
 class LogicTestResult(unittest.TestResult):
-    """@brief Результаты unittest со списком успешно выполненных проверок."""
-
     def __init__(self):
-        """@brief Создаёт хранилище успешных проверок."""
         super().__init__()
         self.passed = []
 
     def addSuccess(self, test):
-        """@brief Регистрирует успешную проверку для вывода в отчёте.
-
-        @param test Экземпляр теста.
-        """
         super().addSuccess(test)
         self.passed.append(test)
 
 
 class ExperimentApp:
-    """@brief Окно Tkinter для настройки серий и просмотра результатов проверок."""
     def __init__(self, root):
-        """@brief Задаёт начальные значения полей и открывает меню.
-
-        @param root Главное окно Tkinter.
-        """
         self.root = root
         self.current_out_dir = RESULTS_DIR
         self.root.title("Drone Swarm — эксперименты")
@@ -100,33 +84,31 @@ class ExperimentApp:
         self.nt_lo = tk.IntVar(value=2)
         self.nt_hi = tk.IntVar(value=2)
 
-        # Новые сиды
         self.seeds_t = tk.IntVar(value=10)
         self.seed_mode_t = tk.StringVar(value="от 0")
         self.seeds_m = tk.IntVar(value=1)
         self.seed_mode_m = tk.StringVar(value="от 0")
 
-        # Спецпараметры (по умолчанию 0-0% гор)
         self.spec_lo = {}
         self.spec_hi = {}
         for k in EXPERIMENT_PARAMS:
             default_val = DEFAULTS[k]
             if k == "mountain_pct":
-                default_val = 0  # В экспериментах по умолчанию равнина
+                default_val = 0
             self.spec_lo[k] = tk.DoubleVar(value=default_val)
             self.spec_hi[k] = tk.DoubleVar(value=default_val)
 
         os.makedirs(RESULTS_DIR, exist_ok=True)
-        self.lag_out_path = tk.StringVar(value=os.path.abspath(os.path.join(RESULTS_DIR, "fig_lag.png")))
+        self.lag_out_path = tk.StringVar(
+            value=os.path.abspath(os.path.join(RESULTS_DIR, "fig_lag.png"))
+        )
         self._show_menu()
 
     def _clear(self):
-        """@brief Удаляет элементы текущего экрана."""
         for w in self.root.winfo_children():
             w.destroy()
 
     def _show_menu(self):
-        """@brief Показывает выбор экспериментов и автотестов."""
         self.state = "menu"
         self._clear()
         self.root.geometry("")
@@ -141,7 +123,6 @@ class ExperimentApp:
             tk.Button(self.root, text=title, width=28, height=2, command=command).pack(padx=40, pady=5)
 
     def _run_logic_tests(self):
-        """@brief Запускает проверки логики и выводит результаты в окне."""
         self.state = "logic"
         self._clear()
         self.root.geometry("760x510")
@@ -160,13 +141,6 @@ class ExperimentApp:
         self.root.update_idletasks()
 
         def row(test, status, tag, details=""):
-            """@brief Добавляет в отчёт название теста, статус и подробности.
-
-            @param test Экземпляр теста.
-            @param status Текст результата.
-            @param tag Стиль строки отчёта.
-            @param details Подробности ошибки.
-            """
             report.insert("end", status + "   ", tag)
             report.insert("end", (test.shortDescription() or str(test)) + "\n")
             if details:
@@ -196,11 +170,132 @@ class ExperimentApp:
         finally:
             report.config(state="disabled")
 
-    def _strat_block(self, parent):
-        """@brief Создаёт элементы выбора стратегий.
+    # ---------- GUI-замер лага (pygame) ----------
+    def _run_gui_lag(self):
+        """@brief Открывает pygame-окно и меряет лаг sim/wall при N=3..15.
 
-        @param parent Родительский контейнер Tkinter.
+        @details Отрисовка каждый шаг, FPS=60, по 5 с на N. Пишет
+        results/raw_lag_gui.csv. Возвращает путь к CSV или None.
         """
+        import math, random, time, csv
+        import pygame
+        import config as C
+        from world import World
+        from drone import Drone
+        from strategies import STRATEGIES
+        from render import Window, MapRenderer, Fonts
+
+        os.makedirs(RESULTS_DIR, exist_ok=True)
+        raw_path = os.path.join(RESULTS_DIR, "raw_lag_gui.csv")
+        if os.path.exists(raw_path):
+            os.remove(raw_path)
+
+        def parse_seed(s):
+            if s == "" or s is None:
+                return None
+            try:
+                return int(s)
+            except ValueError:
+                return None
+
+        def build_scene(params):
+            Drone._next_id = 0
+            t_seed = parse_seed(params.get("seed_targets", ""))
+            m_seed = parse_seed(params.get("seed_mountains", ""))
+            world = World(seed=t_seed, params=dict(params), mountain_seed=m_seed)
+            rng = random.Random(t_seed if t_seed is not None else 0)
+            n = params["n_drones"]
+            drones = []
+            for i in range(n):
+                sa = (2 * math.pi * i / n) - math.pi / 2
+                ss = 2 * math.pi / n
+                drones.append(Drone(
+                    C.WORLD_W / 2, C.WORLD_H / 2,
+                    random.Random(rng.random()),
+                    sector_angle=sa, sector_span=ss,
+                ))
+            world.generate_mountains(params.get("mountain_pct", 0))
+            world.spawn_targets(params["n_targets"])
+            return world, drones
+
+        window = Window()
+        fonts = Fonts()
+        renderer = MapRenderer(fonts, window.layout)
+        clock = pygame.time.Clock()
+
+        rows = []
+        with open(raw_path, "w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=[
+                "n_drones", "sim_time", "wall_time", "ratio_sim_wall",
+                "steps", "fps_actual", "finish_reason"])
+            w.writeheader()
+            for n in range(3, 16):
+                params = dict(C.DEFAULTS)
+                params.update(
+                    strategy="random", use_boids=False,
+                    n_drones=n, n_targets=15,
+                    seed_targets="0", seed_mountains="0",
+                    mountain_pct=0, p_fail=0.0, quarantine=0.0,
+                )
+                world, drones = build_scene(params)
+                strategy_fn = STRATEGIES[params["strategy"]]
+                t0 = time.perf_counter()
+                sim0 = world.sim_time
+                steps = 0
+                aborted = False
+                while not world.finished and world.sim_time < C.SAFETY_TIMEOUT:
+                    world.sim_time += C.DT
+                    for d in drones:
+                        if not d.alive:
+                            continue
+                        strategy_fn(d, world, drones, C.DT, use_boids=params["use_boids"])
+                        d.sense(world)
+                    world.check_targets(drones)
+                    if not world.any_alive(drones):
+                        world.finished = True
+                        world.finish_reason = "all_dead"
+
+                    for e in pygame.event.get():
+                        if e.type == pygame.QUIT:
+                            aborted = True
+                            break
+                    if aborted:
+                        break
+                    window.refresh()
+                    renderer.reflow(window.layout)
+                    renderer.draw(
+                        screen=window.canvas, world=world, drones=drones,
+                        params=params, selected=None, view=None,
+                        layers={"grid": False, "sectors": False,
+                                "links": False, "sensor": False},
+                    )
+                    window.present()
+                    clock.tick(60)
+                    steps += 1
+                    if time.perf_counter() - t0 >= 5.0:
+                        break
+                if aborted:
+                    break
+                wall = time.perf_counter() - t0
+                sim = world.sim_time - sim0
+                ratio = sim / wall if wall > 0 else 0.0
+                row = {
+                    "n_drones": n,
+                    "sim_time": f"{sim:.4f}",
+                    "wall_time": f"{wall:.4f}",
+                    "ratio_sim_wall": f"{ratio:.4f}",
+                    "steps": steps,
+                    "fps_actual": f"{(steps / wall if wall > 0 else 0.0):.1f}",
+                    "finish_reason": world.finish_reason or "run_limit",
+                }
+                w.writerow(row)
+                f.flush()
+                rows.append(row)
+
+        pygame.quit()
+        return raw_path if rows else None
+
+    def _strat_block(self, parent):
         f = tk.LabelFrame(parent, text="Стратегии")
         f.pack(fill="x", pady=6)
         row = tk.Frame(f)
@@ -209,10 +304,6 @@ class ExperimentApp:
             tk.Checkbutton(row, text=s, variable=self.strat_sel[s]).pack(side="left", padx=8)
 
     def _boids_block(self, parent):
-        """@brief Предлагает варианты включения стайного движения.
-
-        @param parent Родительский контейнер Tkinter.
-        """
         f = tk.LabelFrame(parent, text="Boids")
         f.pack(fill="x", pady=6)
         row = tk.Frame(f)
@@ -221,29 +312,16 @@ class ExperimentApp:
             tk.Radiobutton(row, text=mode, value=mode, variable=self.boids_mode).pack(side="left", padx=8)
 
     def _range_row(self, parent, label, lo_var, hi_var, unit="шт"):
-        """@brief Размещает поля нижней и верхней границ диапазона.
-
-        @param parent Родительский контейнер Tkinter.
-        @param label Подпись поля.
-        @param lo_var Переменная нижней границы.
-        @param hi_var Переменная верхней границы.
-        @param unit Единица измерения.
-        """
         row = tk.Frame(parent)
         row.pack(anchor="w", fill="x", pady=3)
         tk.Label(row, text=label, width=20, anchor="w").pack(side="left")
 
         def make_ctrl(var, other_var, is_lo):
-            """@brief Создаёт поле границы и кнопки изменения значения.
-
-            @param var Изменяемое поле.
-            @param other_var Поле противоположной границы.
-            @param is_lo Признак нижней границы.
-            """
-            tk.Button(row, text="−", width=2, command=lambda: self._inc_dec(var, other_var, is_lo, -1)).pack(
-                side="left")
+            tk.Button(row, text="−", width=2,
+                      command=lambda: self._inc_dec(var, other_var, is_lo, -1)).pack(side="left")
             tk.Entry(row, textvariable=var, width=5, justify="center", state="readonly").pack(side="left", padx=2)
-            tk.Button(row, text="+", width=2, command=lambda: self._inc_dec(var, other_var, is_lo, 1)).pack(side="left")
+            tk.Button(row, text="+", width=2,
+                      command=lambda: self._inc_dec(var, other_var, is_lo, 1)).pack(side="left")
 
         tk.Label(row, text="от").pack(side="left")
         make_ctrl(lo_var, hi_var, True)
@@ -252,45 +330,31 @@ class ExperimentApp:
         tk.Label(row, text=unit, fg="gray").pack(side="left", padx=6)
 
     def _inc_dec(self, var, other_var, is_lo, delta):
-        """@brief Сдвигает границу диапазона с учётом парного поля.
-
-        @param var Изменяемое поле.
-        @param other_var Поле противоположной границы.
-        @param is_lo Признак нижней границы.
-        @param delta Величина изменения.
-        """
         new_v = var.get() + delta
         other_v = other_var.get()
         if is_lo:
-            if new_v > other_v: return
+            if new_v > other_v:
+                return
             var.set(max(1, new_v))
         else:
-            if new_v < other_v: return
+            if new_v < other_v:
+                return
             var.set(new_v)
 
     def _seed_row(self, parent, label, count_var, mode_var):
-        """@brief Размещает настройки количества и режима выбора начальных значений.
-
-        @param parent Родительский контейнер Tkinter.
-        @param label Подпись поля.
-        @param count_var Поле количества значений.
-        @param mode_var Режим выбора значений.
-        """
         row = tk.Frame(parent)
         row.pack(anchor="w", fill="x", pady=3)
         tk.Label(row, text=label, width=20, anchor="w").pack(side="left")
-        tk.Button(row, text="−", width=2, command=lambda: count_var.set(max(1, count_var.get() - 1))).pack(side="left")
+        tk.Button(row, text="−", width=2,
+                  command=lambda: count_var.set(max(1, count_var.get() - 1))).pack(side="left")
         tk.Entry(row, textvariable=count_var, width=5, justify="center", state="readonly").pack(side="left", padx=2)
-        tk.Button(row, text="+", width=2, command=lambda: count_var.set(count_var.get() + 1)).pack(side="left")
+        tk.Button(row, text="+", width=2,
+                  command=lambda: count_var.set(count_var.get() + 1)).pack(side="left")
         tk.Label(row, text="   ").pack(side="left")
         for mode in ("от 0", "случайно"):
             tk.Radiobutton(row, text=mode, value=mode, variable=mode_var).pack(side="left", padx=6)
 
     def _spec_block(self, parent):
-        """@brief Создаёт поля диапазонов дополнительных параметров модели.
-
-        @param parent Родительский контейнер Tkinter.
-        """
         tk.Frame(parent, height=2, bg="black").pack(fill="x", pady=(10, 4))
         f = tk.LabelFrame(parent, text="Спец. параметры")
         f.pack(fill="x", pady=4)
@@ -303,15 +367,6 @@ class ExperimentApp:
             lo_lim, hi_lim = LIMITS.get(k, (0, 100))
 
             def make_num(var, other_var, is_lo, st=step, lmin=lo_lim, lmax=hi_lim):
-                """@brief Формирует числовое поле с шагом и ограничениями данного параметра.
-
-                @param var Изменяемое поле.
-                @param other_var Поле противоположной границы.
-                @param is_lo Признак нижней границы.
-                @param st Шаг параметра.
-                @param lmin Допустимый минимум.
-                @param lmax Допустимый максимум.
-                """
                 tk.Button(row, text="−", width=2,
                           command=lambda: self._spec_inc_dec(var, other_var, is_lo, -st, lmin, lmax)).pack(side="left")
                 tk.Entry(row, textvariable=var, width=6, justify="center", state="readonly").pack(side="left", padx=2)
@@ -325,51 +380,35 @@ class ExperimentApp:
             tk.Label(row, text=f"[{lo_lim}..{hi_lim}]", fg="gray").pack(side="left", padx=6)
 
     def _spec_inc_dec(self, var, other_var, is_lo, delta, min_lim, max_lim):
-        """@brief Изменяет границу параметра в допустимых пределах.
-
-        @param var Изменяемое поле.
-        @param other_var Поле противоположной границы.
-        @param is_lo Признак нижней границы.
-        @param delta Величина изменения.
-        @param min_lim Нижний предел.
-        @param max_lim Верхний предел.
-        """
         new_v = round(var.get() + delta, 4)
         other_v = other_var.get()
         if is_lo:
-            if new_v > other_v or new_v < min_lim: return
+            if new_v > other_v or new_v < min_lim:
+                return
         else:
-            if new_v < other_v or new_v > max_lim: return
+            if new_v < other_v or new_v > max_lim:
+                return
         var.set(new_v)
 
     def _count_combinations(self):
-        """@brief Подсчитывает объём серии по выбранным настройкам.
-
-        @return Число комбинаций или ноль при ошибке ввода.
-        """
         try:
             strategies = [s for s in STRATEGY_ORDER if self.strat_sel[s].get()]
-            if not strategies: return 0
+            if not strategies:
+                return 0
             bm = self.boids_mode.get()
             boids_modes = ([False, True] if bm == "перебор" else ([True] if bm == "вкл" else [False]))
             nd_vals = list(range(self.nd_lo.get(), self.nd_hi.get() + 1))
             nt_vals = list(range(self.nt_lo.get(), self.nt_hi.get() + 1))
-
-            # Учитываем горы в спецпараметрах
             spec_mult = 1
             for k in EXPERIMENT_PARAMS:
                 lo, hi = self.spec_lo[k].get(), self.spec_hi[k].get()
                 spec_mult *= max(1, len(_values_from_range(lo, hi, SPEC_STEPS.get(k, 1.0))))
-
-            # Новое: сиды гор и сиды целей
             seeds_mult = self.seeds_t.get() * self.seeds_m.get()
-
             return len(strategies) * len(boids_modes) * len(nd_vals) * len(nt_vals) * spec_mult * seeds_mult
         except Exception:
             return 0
 
     def _show_metrics(self):
-        """@brief Открывает форму настройки теста метрик."""
         self.state = "metrics"
         self._clear()
         self.root.geometry("650x800")
@@ -388,17 +427,12 @@ class ExperimentApp:
         var = tk.StringVar()
 
         def update_lbl(*_):
-            """@brief Обновляет оценку числа запусков при изменении настроек.
-
-            @param _ Служебные аргументы Tkinter.
-            """
             var.set(f"Комбинаций: {self._count_combinations()}")
 
         var.set(f"Комбинаций: {self._count_combinations()}")
-
-        for v in list(self.strat_sel.values()) + [self.boids_mode, self.nd_lo, self.nd_hi, self.nt_lo, self.nt_hi,
-                                                  self.seeds_t, self.seeds_m] + list(self.spec_lo.values()) + list(
-                self.spec_hi.values()):
+        for v in list(self.strat_sel.values()) + [self.boids_mode, self.nd_lo, self.nd_hi,
+                                                   self.nt_lo, self.nt_hi, self.seeds_t, self.seeds_m] \
+                + list(self.spec_lo.values()) + list(self.spec_hi.values()):
             v.trace_add("write", update_lbl)
 
         footer = tk.Frame(self.root)
@@ -408,7 +442,6 @@ class ExperimentApp:
         tk.Button(footer, text="Запустить", width=14, command=self._start_metrics).pack(side="right", padx=4)
 
     def _start_metrics(self):
-        """@brief Готовит матрицу запусков и запускает тест метрик."""
         strategies = [s for s in STRATEGY_ORDER if self.strat_sel[s].get()]
         if not strategies:
             messagebox.showwarning("Нет стратегий", "Выбери хотя бы одну стратегию.")
@@ -418,14 +451,12 @@ class ExperimentApp:
         nd_vals = list(range(self.nd_lo.get(), self.nd_hi.get() + 1))
         nt_vals = list(range(self.nt_lo.get(), self.nt_hi.get() + 1))
 
-        # Генерируем списки сидов
         n_st = self.seeds_t.get()
-        seeds_t_list = random.sample(range(0, 100000), n_st) if self.seed_mode_t.get() == "случайно" else list(
-            range(0, n_st))
-
+        seeds_t_list = random.sample(range(0, 100000), n_st) if self.seed_mode_t.get() == "случайно" \
+            else list(range(0, n_st))
         n_sm = self.seeds_m.get()
-        seeds_m_list = random.sample(range(0, 100000), n_sm) if self.seed_mode_m.get() == "случайно" else list(
-            range(0, n_sm))
+        seeds_m_list = random.sample(range(0, 100000), n_sm) if self.seed_mode_m.get() == "случайно" \
+            else list(range(0, n_sm))
 
         spec_values = {}
         for k in EXPERIMENT_PARAMS:
@@ -439,8 +470,8 @@ class ExperimentApp:
             "n_targets_values": nt_vals,
             "seeds_targets": seeds_t_list,
             "seeds_mountains": seeds_m_list,
-            "mountain_pct_values": spec_values.pop("mountain_pct"),  # Вынимаем отдельно
-            "spec_values": spec_values,  # Остальные спецпараметры
+            "mountain_pct_values": spec_values.pop("mountain_pct"),
+            "spec_values": spec_values,
         }
         matrix = build_matrix(opts)
         if not matrix:
@@ -463,57 +494,58 @@ class ExperimentApp:
         self._start_run(matrix, raw_path, is_scale=False)
 
     def _show_scale(self):
-        """@brief Открывает параметры теста масштабируемости."""
         self.state = "scale"
         self._clear()
-        self.root.geometry("400x250")
-
-        tk.Label(self.root, text="Тест масштабируемости (Лаг)", font=("Consolas", 14, "bold")).pack(pady=10)
-        tk.Label(self.root, text="Дронов: 3 – 15\nЦелей: 15\nГор: 0%\nСид: 1").pack(pady=5)
-
-        row = tk.Frame(self.root)
-        row.pack(fill="x", padx=20, pady=10)
-        tk.Label(row, text="Картинка:").pack(side="left")
-        tk.Entry(row, textvariable=self.lag_out_path, width=35).pack(side="left", padx=4)
-        tk.Button(row, text="Обзор…", command=lambda: self._choose_lag_path()).pack(side="left")
-
+        self.root.geometry("420x220")
+        tk.Label(self.root, text="Тест масштабируемости (Лаг)",
+                 font=("Consolas", 14, "bold")).pack(pady=10)
+        tk.Label(self.root, text="Дронов: 3 – 15\nЦелей: 15\nГор: 0%\nСид: 0\n"
+                                  "Откроется окно симуляции; по 5 с на каждое N.").pack(pady=5)
         footer = tk.Frame(self.root)
         footer.pack(side="bottom", fill="x", padx=10, pady=10)
         tk.Button(footer, text="Назад", width=14, command=self._show_menu).pack(side="right", padx=4)
         tk.Button(footer, text="Запустить", width=14, command=self._start_scale).pack(side="right", padx=4)
 
-    def _choose_lag_path(self):
-        """@brief Предлагает выбрать путь сохранения графика масштабируемости."""
-        try:
-            p = filedialog.asksaveasfilename(defaultextension=".png", filetypes=[("PNG", "*.png")],
-                                             initialdir=RESULTS_DIR, initialfile="fig_lag.png")
-            if p: self.lag_out_path.set(p)
-        except Exception:
-            pass
-
     def _start_scale(self):
-        """@brief Формирует серию для оценки зависимости времени расчёта от размера роя."""
-        nd_vals = list(range(3, 16))
-        matrix = []
-        for n in nd_vals:
-            params = dict(DEFAULTS)
-            params.update(strategy="random", use_boids=False, n_drones=n, n_targets=15,
-                          seed_targets="0", seed_mountains="0", mountain_pct=0,
-                          p_fail=0.0, quarantine=0.0)
-            matrix.append(params)
+        """@brief Запускает GUI-замер лага: pygame-окно с N=3..15, по 5 с на N."""
+        self.current_out_dir = RESULTS_DIR
+        os.makedirs(RESULTS_DIR, exist_ok=True)
+        self._clear()
+        self.root.geometry("420x160")
+        tk.Label(self.root, text="Тест масштабируемости (Лаг)",
+                 font=("Consolas", 14, "bold")).pack(pady=10)
+        tk.Label(self.root, text="Открывается окно симуляции. N: 3 → 15, по 5 с.\n"
+                                  "Закройте окно pygame, чтобы прервать.",
+                 justify="center").pack(pady=4)
+        self.root.update_idletasks()
 
-        raw_path = os.path.abspath(os.path.join(RESULTS_DIR, "raw_lag.csv"))
-        if os.path.exists(raw_path): os.remove(raw_path)
+        def work():
+            try:
+                raw = self._run_gui_lag()
+                if raw is None:
+                    self.progress_error = "прервано пользователем"
+                else:
+                    out_png = os.path.join(RESULTS_DIR, "fig_lag_gui.png")
+                    plot_lag_gui(raw, out_png)
+            except Exception as ex:
+                self.progress_error = str(ex)
+            finally:
+                self.progress_finished = True
 
-        self._start_run(matrix, raw_path, is_scale=True)
+        self.stop_flag.clear()
+        self.progress_error = None
+        self.progress_finished = False
+        self.worker = threading.Thread(target=work, daemon=True)
+        self.worker.start()
+        self.root.after(200, self._poll_scale_done)
+
+    def _poll_scale_done(self):
+        if self.progress_finished:
+            self._post_progress(is_scale=True)
+            return
+        self.root.after(200, self._poll_scale_done)
 
     def _start_run(self, matrix, raw_path, is_scale):
-        """@brief Запускает серию в фоновом потоке и открывает индикатор выполнения.
-
-        @param matrix Список конфигураций запуска.
-        @param raw_path Путь к CSV отдельных запусков.
-        @param is_scale Признак теста масштабируемости.
-        """
         self.current_raw_path = raw_path
         self.stop_flag.clear()
         self.progress_done = 0
@@ -524,30 +556,27 @@ class ExperimentApp:
         self._clear()
         self.root.geometry("400x180")
 
-        self.pb = ttk.Progressbar(self.root, orient="horizontal", mode="determinate", maximum=100, length=350)
+        self.pb = ttk.Progressbar(self.root, orient="horizontal", mode="determinate",
+                                  maximum=100, length=350)
         self.pb.pack(pady=20)
-        self.progress_label = tk.Label(self.root, text="0 / 0 (0.0%)", font=("Consolas", 12, "bold"))
+        self.progress_label = tk.Label(self.root, text="0 / 0 (0.0%)",
+                                       font=("Consolas", 12, "bold"))
         self.progress_label.pack(pady=2)
         self.current_label = tk.Label(self.root, text="", fg="gray")
         self.current_label.pack(pady=2)
 
         footer = tk.Frame(self.root)
         footer.pack(side="bottom", fill="x", padx=10, pady=10)
-        tk.Button(footer, text="Стоп", width=14, command=lambda: self.stop_flag.set()).pack()
+        tk.Button(footer, text="Стоп", width=14,
+                  command=lambda: self.stop_flag.set()).pack()
 
         def cb(done, total, params):
-            """@brief Сохраняет число завершённых запусков и описание текущей конфигурации.
-
-            @param done Число выполненных запусков.
-            @param total Общее число запусков.
-            @param params Параметры симуляции.
-            """
             self.progress_done = done
             self.progress_total = total
-            self.progress_current = f"{params['strategy']} boids={params['use_boids']} N={params['n_drones']} seed_t={params['seed_targets']}"
+            self.progress_current = (f"{params['strategy']} boids={params['use_boids']} "
+                                     f"N={params['n_drones']} seed_t={params['seed_targets']}")
 
         def work():
-            """@brief Выполняет серию и передаёт признак завершения или ошибку интерфейсу."""
             try:
                 run_batch(matrix, raw_path, cb, lambda: self.stop_flag.is_set())
                 self.progress_done = self.progress_total
@@ -561,31 +590,21 @@ class ExperimentApp:
         self._poll_progress(is_scale)
 
     def _poll_progress(self, is_scale):
-        """@brief Обновляет индикатор и планирует следующий опрос фонового потока.
-
-        @param is_scale Признак теста масштабируемости.
-        """
-        if self.state != "progress" and getattr(self, "pb", None) is None: return
+        if self.state != "progress" and getattr(self, "pb", None) is None:
+            return
         pct = (self.progress_done / self.progress_total * 100) if self.progress_total else 0
         self.pb["value"] = pct
         self.progress_label.config(text=f"{self.progress_done} / {self.progress_total} ({pct:.1f}%)")
         self.current_label.config(text=self.progress_current)
-
         if self.progress_finished:
             self._post_progress(is_scale)
             return
         self.root.after(100, lambda: self._poll_progress(is_scale))
 
     def _post_progress(self, is_scale):
-        """@brief Обрабатывает результаты серии, строит графики и показывает итог или ошибку.
-
-        @param is_scale Признак теста масштабируемости.
-        """
         if self.progress_error is None:
             try:
-                if is_scale:
-                    plot_lag(self.current_raw_path, self.lag_out_path.get())
-                else:
+                if not is_scale:
                     out_dir = getattr(self, "current_out_dir", RESULTS_DIR)
                     summary_path = os.path.join(out_dir, "summary.csv")
                     make_summary(self.current_raw_path, summary_path)
@@ -596,16 +615,20 @@ class ExperimentApp:
 
         self.state = "result"
         self._clear()
-        self.root.geometry("450x250")
+        self.root.geometry("480x250")
 
         tk.Label(self.root, text="Готово", font=("Consolas", 16, "bold")).pack(pady=10)
         if self.progress_error:
-            tk.Label(self.root, text=f"Ошибка: {self.progress_error}", fg="red", wraplength=400).pack(pady=5)
+            tk.Label(self.root, text=f"Ошибка: {self.progress_error}",
+                     fg="red", wraplength=440).pack(pady=5)
         else:
             if is_scale:
-                tk.Label(self.root, text=f"График сохранен:\n{self.lag_out_path.get()}").pack(pady=5)
+                tk.Label(self.root,
+                         text=f"График: {os.path.join(RESULTS_DIR, 'fig_lag_gui.png')}\n"
+                              f"CSV: {os.path.join(RESULTS_DIR, 'raw_lag_gui.csv')}").pack(pady=5)
             else:
-                tk.Label(self.root, text=f"CSV и графики сохранены в: {RESULTS_DIR}").pack(pady=5)
+                out_dir = getattr(self, "current_out_dir", RESULTS_DIR)
+                tk.Label(self.root, text=f"CSV и графики сохранены в: {out_dir}").pack(pady=5)
 
         footer = tk.Frame(self.root)
         footer.pack(side="bottom", fill="x", padx=10, pady=10)
@@ -614,7 +637,6 @@ class ExperimentApp:
 
 
 def run_window():
-    """@brief Создаёт главное окно экспериментов и запускает цикл обработки событий."""
     root = tk.Tk()
     app = ExperimentApp(root)
     root.mainloop()

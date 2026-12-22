@@ -210,3 +210,26 @@ def plot_resilience(summary_path, out_dir):
     fig.savefig(os.path.join(out_dir, "fig_resilience.png"), dpi=120)
     plt.close(fig)
     return True
+
+def plot_lag_gui(raw_path, out_path):
+    if not os.path.exists(raw_path):
+        return
+    with open(raw_path, "r", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    if not rows:
+        return
+    xs = [int(r["n_drones"]) for r in rows]
+    ys = [float(r["ratio_sim_wall"]) for r in rows]
+    fig, ax = plt.subplots(figsize=(7, 5))
+    ax.plot(xs, ys, marker="o", color="red", label="sim_time / wall_time (GUI)")
+    ax.axhline(1.0, color="gray", linestyle="--", label="реальное время (1×)")
+    ax.set_ylim(bottom=0, top=max(ys) * 1.05 if ys else 1.0)
+    ax.set_xlabel("Число дронов")
+    ax.set_ylabel("Во сколько раз быстрее реального времени")
+    ax.set_title("Лаг в GUI-режиме (отрисовка каждый шаг, FPS=60)")
+    ax.grid(True, alpha=0.3)
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
+    fig.savefig(out_path, dpi=120)
+    plt.close(fig)
